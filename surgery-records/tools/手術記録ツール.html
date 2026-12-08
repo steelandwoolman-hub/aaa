@@ -1,0 +1,762 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<!-- 通信をすべて禁止する設定。ネットがなくても動き、外部とは一切やりとりしない -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>手術記録ツール</title>
+<style>
+  :root { --fg:#1f2328; --sub:#57606a; --line:#d0d7de; --bg:#f6f8fa; --accent:#0b6bcb; --ok:#1a7f37; --err:#cf222e; }
+  * { box-sizing: border-box; }
+  body { font-family: "Yu Gothic UI", "Yu Gothic", "Hiragino Sans", "Meiryo", sans-serif; color: var(--fg); margin: 0; line-height: 1.7; }
+  main { max-width: 980px; margin: 0 auto; padding: 20px 20px 80px; }
+  h1 { font-size: 1.5rem; margin: 0; }
+  h2 { font-size: 1.2rem; margin: 24px 0 8px; }
+  .sub { color: var(--sub); margin: 2px 0 8px; font-size: .92rem; }
+  #rootBar { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; font-size: .95rem; }
+  button { font: inherit; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: bold; }
+  button.big { font-size: 1.1rem; padding: 14px 28px; }
+  button.link { border: none; background: none; color: var(--accent); padding: 0 4px; text-decoration: underline; }
+  .bigbtns { display: flex; gap: 16px; flex-wrap: wrap; margin: 16px 0; }
+  #msg { margin: 12px 0; padding: 0; font-weight: bold; white-space: pre-wrap; }
+  #msg.ok { color: var(--ok); } #msg.err { color: var(--err); } #msg.info { color: var(--fg); }
+  table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+  th, td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: var(--bg); }
+  form label { display: block; margin: 10px 0; }
+  form input[type=text], form input:not([type]), form input[type=date] { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; width: 100%; max-width: 460px; display: block; }
+  fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 10px 0; max-width: 460px; }
+  fieldset label { display: inline-block; margin: 0 16px 0 0; }
+  .preview code { background: var(--bg); padding: 2px 6px; border-radius: 4px; word-break: break-all; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin: 12px 0; }
+  .card.off { opacity: .55; }
+  .card .meta { color: var(--sub); font-size: .92rem; }
+  .card .row { margin-top: 8px; }
+  .card select { font: inherit; padding: 4px 8px; max-width: 100%; }
+  .devs label { display: inline-block; border: 1px solid var(--line); border-radius: 18px; padding: 2px 12px; margin: 4px 6px 0 0; cursor: pointer; }
+  .devs input { margin-right: 4px; }
+  .devs label.on { background: #ddf4ff; border-color: var(--accent); }
+  #copyBar { position: sticky; bottom: 0; background: #fff; border-top: 1px solid var(--line); padding: 12px 0; }
+  progress { width: 320px; height: 16px; vertical-align: middle; }
+  .result { border-left: 4px solid var(--ok); background: #f0fff4; padding: 8px 12px; margin: 8px 0; }
+  .result.bad { border-color: var(--err); background: #fff5f5; }
+  small { color: var(--sub); }
+  details { margin: 10px 0; }
+  .units { background: var(--bg); border-radius: 8px; padding: 6px 10px; }
+  .units summary { cursor: pointer; font-size: .92rem; }
+  .units table { font-size: .9rem; margin-top: 6px; background: #fff; }
+  .units td { vertical-align: middle; }
+  .units select { max-width: 340px; }
+  .card .acts { margin-top: 6px; font-size: .9rem; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>手術記録ツール</h1>
+    <p class="sub">ネットにつながっていなくても使えます。データはこのPCの「手術記録」フォルダにだけ保存されます(OneDrive への同期は、ネットにつながったときに自動で行われます)。</p>
+    <div id="rootBar" hidden>手術記録フォルダ:<strong id="rootName"></strong> <button id="btnChangeRoot" class="link">変更</button></div>
+  </header>
+  <div id="msg" role="status"></div>
+
+  <!-- 初回:手術記録フォルダを選ぶ -->
+  <section id="vSetup" hidden>
+    <h2>はじめに:手術記録フォルダを選ぶ</h2>
+    <ol>
+      <li>「フォルダを選ぶ」を押して、OneDrive を選びます(すでに「手術記録」フォルダを作ってあれば、それを選びます)。<br>
+        <small>デスクトップの年度フォルダ(20260401-20270331 など)は選ばないでください。</small></li>
+      <li>「ファイルの編集を許可しますか」と出たら「ファイルの編集を許可」を押します。</li>
+    </ol>
+    <button id="btnPickRoot" class="primary big">フォルダを選ぶ</button>
+    <div id="rootChoice" hidden>
+      <p>選んだフォルダ「<strong id="pickedName"></strong>」の中に「手術記録」フォルダを作って使いますか?</p>
+      <button id="btnMakeRoot" class="primary">「手術記録」を作って使う</button>
+      <button id="btnUseRoot">選んだフォルダをそのまま使う</button>
+    </div>
+  </section>
+
+  <!-- 2回目以降:許可を1回押す -->
+  <section id="vResume" hidden>
+    <h2>手術記録フォルダを開く</h2>
+    <p>前回のフォルダ「<strong id="resumeName"></strong>」を使います。ボタンを押して、表示される確認で「許可」を選んでください。</p>
+    <button id="btnResume" class="primary big">手術記録フォルダを開く</button>
+    <p><button id="btnResumeOther" class="link">別のフォルダを選ぶ</button></p>
+  </section>
+
+  <!-- ホーム -->
+  <section id="vHome" hidden>
+    <div class="bigbtns">
+      <button id="btnGoImport" class="primary big">USB から取り込む</button>
+      <button id="btnGoNew" class="big">新しい症例</button>
+    </div>
+    <h2>最近の症例</h2>
+    <div id="caseList"></div>
+  </section>
+
+  <!-- 新しい症例 -->
+  <section id="vNew" hidden>
+    <h2>新しい症例</h2>
+    <form id="fNew" autocomplete="off">
+      <label>日付<input type="date" id="nDate" required></label>
+      <fieldset><legend>区分</legend>
+        <label><input type="radio" name="nKubun" value="手術" checked> 手術</label>
+        <label><input type="radio" name="nKubun" value="検査"> 検査</label>
+        <label><input type="radio" name="nKubun" value="処置"> 処置</label>
+      </fieldset>
+      <label>牧場名<input id="nFarm" list="dlFarm" required></label>
+      <label>名号 <small>生年を付けるときは 例:〇〇の2025</small><input id="nHorse" list="dlHorse" required></label>
+      <label>手術・検査名<input id="nProc" list="dlProc" required></label>
+      <p class="preview">作られるフォルダ:<code id="nPreview">-</code></p>
+      <button type="submit" class="primary" id="btnCreate">作る</button>
+      <button type="button" id="btnNewCancel">やめる</button>
+    </form>
+    <datalist id="dlFarm"></datalist><datalist id="dlHorse"></datalist><datalist id="dlProc"></datalist>
+  </section>
+
+  <!-- 取り込み -->
+  <section id="vImport" hidden>
+    <h2>USB から取り込む</h2>
+    <p>USB を挿してから、機器の書き出しが入っているフォルダを選んでください。<strong>USB の中身は消しません。</strong><br>
+      <small>USB そのものを選んで「システム ファイルが含まれているため開けません」と出たときは、USB の中のフォルダ(例:EXPORT、DCIM)を選ぶか、下の「うまく選べないとき」を使ってください。</small></p>
+    <button id="btnPickSource" class="primary big">USB のフォルダを選ぶ</button>
+    <details><summary>うまく選べないとき</summary>
+      <p>次のボタンでも選べます。「アップロードしますか」と出ますが、このページは通信できないので、どこにも送信されません。</p>
+      <input type="file" id="sourceInput" webkitdirectory multiple>
+    </details>
+    <div id="groups"></div>
+    <div id="copyBar" hidden>
+      <button id="btnCopy" class="primary big">チェックしたものをコピーする</button>
+      <span id="progress" hidden><progress id="pBar" max="1" value="0"></progress> <span id="pText"></span></span>
+    </div>
+    <p id="skipBar" hidden><button id="btnUnskip" class="link">「取り込まない」にしたものを、もう一度表示する</button></p>
+    <div id="importResult"></div>
+    <p><button id="btnImportBack" class="link">← ホームに戻る</button></p>
+  </section>
+</main>
+
+<script>
+'use strict';
+// ===================== 設定 =====================
+const TOOL_VERSION = '0.1';
+const ROOT_NAME = '手術記録';
+const REC_DIR = '_ツールの記録';              // 手術記録フォルダの中に作る記録用フォルダ
+const REC_IMPORTED = '取り込み済み.json';     // 取り込んだファイルの一覧(2回目は表示しない)
+const REC_DEVICES = '機器の覚え.json';        // ファイル名の形 → 機器
+const REC_CASES = '症例.json';                // 症例の区分など
+const DEVICES = ['X線', 'エコー', '内視鏡', '関節鏡', '写真・動画', '書類'];
+const FY_RE = /^(\d{4})年度$/;
+const CASE_RE = /^(\d{8})_([^_]*)_([^_]*)_(.*)$/;
+const SKIP_RE = /^(system volume information|\$recycle\.bin|desktop\.ini|thumbs\.db|ehthumbs\.db|\.ds_store|\.trashes|\.spotlight-v100|\.fseventsd|\.temporaryitems|\._.*|~\$.*)$/i;
+const IMG_EXT = new Set(['jpg', 'jpeg', 'png', 'bmp', 'gif', 'tif', 'tiff', 'heic', 'heif', 'webp', 'dcm']);
+const VID_EXT = new Set(['mp4', 'mov', 'avi', 'wmv', 'm4v', 'mts', 'm2ts', 'mkv', 'mpg', 'mpeg', '3gp']);
+const MAX_CONSECUTIVE_ERRORS = 3;
+const MAX_NAME_CHARS = 100;
+const GAP_MINUTES = 60;                       // 同じフォルダの中でも、撮影時刻がこれ以上あいたら別のまとまりとして見せる
+const SKIP_MARK = '取り込まない';              // 「取り込まない」にしたファイルの印(取り込み済み.json に残す)
+const FULL_COMPARE_BYTES = 64 * 1024 * 1024;  // 同じ名前・同じ大きさのとき、これ以下なら中身を全部比べる(超えるものは8か所を比べる)
+
+// ===================== 小道具 =====================
+const $ = (id) => document.getElementById(id);
+const pad = (n) => String(n).padStart(2, '0');
+const isoOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const todayISO = () => isoOf(new Date());
+const stampOf = (d) => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+const hhmm = (ms) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const compactToISO = (s) => `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+const extOf = (name) => { const m = name.match(/\.([A-Za-z0-9]{1,6})$/); return m ? m[1].toLowerCase() : ''; };
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtBytes = (n) => {
+  if (n < 1024) return n + ' B';
+  const u = ['KB', 'MB', 'GB', 'TB']; let i = -1;
+  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+  return (n >= 100 ? n.toFixed(0) : n.toFixed(1)) + ' ' + u[i];
+};
+function say(text, kind) { const m = $('msg'); m.textContent = text || ''; m.className = kind || 'info'; }
+function show(id) {
+  for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== id;
+  window.scrollTo(0, 0);
+}
+// 年度(4月始まり)
+function fyOf(iso) { const [y, m] = iso.split('-').map(Number); return `${m >= 4 ? y : y - 1}年度`; }
+// フォルダ名の部品:Windows で使えない文字と区切りの「_」を置き換える
+function cleanPart(s) {
+  return String(s).normalize('NFC').replace(/[\\/:*?"<>|]/g, '-').replace(/_/g, '-').replace(/[\u0000-\u001f]/g, '')
+    .replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');
+}
+const cleanFileName = (s) => String(s).normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-');
+function caseFolderName(iso, farm, horse, proc) { return `${iso.replace(/-/g, '')}_${cleanPart(farm)}_${cleanPart(horse)}_${cleanPart(proc)}`; }
+function parseCaseName(name) {
+  const m = name.match(CASE_RE);
+  if (m) return { date: m[1], farm: m[2], horse: m[3], proc: m[4] };
+  return { date: (name.match(/^(\d{8})/) || [])[1] || '', farm: '', horse: '', proc: name };
+}
+// 書き出しの日付:場所や名前の中の8桁の日付 → なければファイルの更新日
+const PATH_DATE_RE = /(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])/g;
+function dateOf(e) {
+  const all = [...e.rel.matchAll(PATH_DATE_RE)];   // 外側のフォルダ名より、ファイルに近い方の日付を使う
+  const m = all[all.length - 1];
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  return e.mtime ? isoOf(new Date(e.mtime)) : '日付不明';
+}
+const keyOf = (e) => `${e.name}|${e.size}|${e.mtime}`;
+
+// ファイル名の「形」(機器を覚えるのに使う):数字は桁数、文字のかたまりは「語」
+function charClass(ch) {
+  if (/[0-9０-９]/.test(ch)) return 'd';
+  if (/[\s\p{P}\p{S}]/u.test(ch)) return 's';
+  return 'w';
+}
+function sigOf(name) {
+  const base = name.replace(/\.[A-Za-z0-9]{1,6}$/, '');
+  let out = ''; let prev = ''; let run = 0;
+  const flush = () => { if (prev === 'd') out += `[数${run}]`; else if (prev === 'w') out += '[語]'; };
+  for (const ch of base) {
+    const c = charClass(ch);
+    if (c === 's') { flush(); prev = ''; run = 0; out += ch; continue; }
+    if (c === prev) { run++; continue; }
+    flush(); prev = c; run = 1;
+  }
+  flush();
+  return out + '.' + extOf(name);
+}
+
+// ===================== IndexedDB(選んだフォルダを覚える) =====================
+function idbOpen() {
+  return new Promise((ok, ng) => {
+    const q = indexedDB.open('shujutsu-kiroku-tool', 1);
+    q.onupgradeneeded = () => q.result.createObjectStore('kv');
+    q.onsuccess = () => ok(q.result); q.onerror = () => ng(q.error);
+  });
+}
+async function idbGet(k) {
+  const db = await idbOpen();
+  return new Promise((ok, ng) => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => ok(q.result); q.onerror = () => ng(q.error); });
+}
+async function idbSet(k, v) {
+  const db = await idbOpen();
+  return new Promise((ok, ng) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = () => ok(); t.onerror = () => ng(t.error); });
+}
+
+// ===================== 記録ファイル(手術記録フォルダの中) =====================
+async function readJson(dir, name, dflt) {
+  let fh;
+  try { fh = await dir.getFileHandle(name); } catch (e) { if (e.name === 'NotFoundError') return dflt; throw e; }
+  const text = await (await fh.getFile()).text();
+  try { const v = JSON.parse(text); if (v && typeof v === 'object' && !Array.isArray(v)) return v; } catch (_) { /* 下で控えを残す */ }
+  const bak = `${name}.壊れていた-${stampOf(new Date())}.txt`;
+  const bh = await dir.getFileHandle(bak, { create: true }); const w = await bh.createWritable(); await w.write(text); await w.close();
+  S.warnings.push(`記録ファイル「${name}」が壊れていたので作り直しました(元の中身は「${REC_DIR}\\${bak}」に残しています)。${BROKEN_NOTE[name] || ''}`);
+  return dflt;
+}
+const BROKEN_NOTE = {
+  [REC_IMPORTED]: '取り込み済みのファイルがもう一度表示されることがありますが、コピーしても二重にはなりません。',
+  [REC_DEVICES]: '機器を一度選び直してください(すぐに覚え直します)。',
+  [REC_CASES]: '症例の区分(手術・検査・処置)の表示が消えることがあります。',
+};
+async function writeJson(dir, name, obj) {
+  const fh = await dir.getFileHandle(name, { create: true });
+  const w = await fh.createWritable();
+  await w.write(JSON.stringify(obj, null, 1));
+  await w.close();
+}
+const saveRec = (name, obj) => writeJson(S.recDir, name, obj);
+
+// ===================== 状態 =====================
+const S = { root: null, recDir: null, rec: null, cases: [], picked: null, entries: [], groups: [], skipped: 0, skipMarked: 0, newReturn: null, busy: false, warnings: [] };
+
+// ===================== 起動・フォルダの選択 =====================
+async function start() {
+  if (typeof window.showDirectoryPicker !== 'function') {
+    show('vSetup'); $('btnPickRoot').disabled = true;
+    return say('このブラウザでは使えません。Microsoft Edge か Google Chrome で開いてください。', 'err');
+  }
+  let h = null;
+  try { h = await idbGet('root'); } catch (_) { /* 初回 */ }
+  if (h) {
+    $('resumeName').textContent = h.name;
+    let p = 'prompt';
+    try { p = await h.queryPermission({ mode: 'readwrite' }); } catch (_) { /* 確認できない */ }
+    if (p === 'granted') return openRoot(h);
+    return show('vResume');
+  }
+  show('vSetup');
+}
+async function pickRoot() {
+  let h;
+  try { h = await window.showDirectoryPicker({ id: 'root', mode: 'readwrite' }); } catch (e) { if (e.name === 'AbortError') return; throw e; }
+  if (/^\d{8}\D\d{8}$/.test(h.name)) return say('年度フォルダが選ばれました。その外(OneDrive など)を選んでください。', 'err');
+  if (h.name === ROOT_NAME) return useRoot(h);
+  S.picked = h; $('pickedName').textContent = h.name; $('rootChoice').hidden = false;
+}
+async function useRoot(h) { await idbSet('root', h); await openRoot(h); }
+async function openRoot(h) {
+  S.root = h; S.warnings = [];
+  try {
+    S.recDir = await h.getDirectoryHandle(REC_DIR, { create: true });
+    S.rec = {
+      imported: await readJson(S.recDir, REC_IMPORTED, {}),
+      devices: await readJson(S.recDir, REC_DEVICES, {}),
+      cases: await readJson(S.recDir, REC_CASES, {}),
+    };
+    await scanCases();
+  } catch (e) {
+    S.root = null;
+    show('vResume'); $('resumeName').textContent = h.name;
+    return say(`手術記録フォルダの記録を読めませんでした(${e.message || e.name})。\n` +
+      'OneDrive で「手術記録」フォルダを右クリック →「このデバイス上に常に保持する」を選んでから、もう一度開いてください。', 'err');
+  }
+  $('rootName').textContent = h.name; $('rootBar').hidden = false;
+  renderHome(); show('vHome');
+  say(S.warnings.join('\n'), S.warnings.length ? 'err' : '');
+}
+
+// ===================== 症例の一覧 =====================
+async function scanCases() {
+  const list = [];
+  for await (const [fy, fyH] of S.root.entries()) {
+    if (fyH.kind !== 'directory' || !FY_RE.test(fy)) continue;
+    for await (const [name, h] of fyH.entries()) {
+      if (h.kind !== 'directory') continue;
+      const info = S.rec.cases[`${fy}/${name}`] || {};
+      list.push({ key: `${fy}/${name}`, fy, name, ...parseCaseName(name), kubun: info.kubun || '' });
+    }
+  }
+  list.sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.name.localeCompare(a.name));
+  S.cases = list;
+  fillDatalists();
+}
+function fillDatalists() {
+  const fill = (id, field) => {
+    const cnt = new Map();
+    for (const c of S.cases) if (c[field]) cnt.set(c[field], (cnt.get(c[field]) || 0) + 1);
+    $(id).innerHTML = [...cnt].sort((a, b) => b[1] - a[1]).map(([v]) => `<option value="${esc(v)}">`).join('');
+  };
+  fill('dlFarm', 'farm'); fill('dlHorse', 'horse'); fill('dlProc', 'proc');
+}
+function caseLabel(c) {
+  return c.date ? `${compactToISO(c.date)} ${c.farm} ${c.horse} ${c.proc}(${c.fy})` : `${c.name}(${c.fy})`;
+}
+function renderHome() {
+  if (!S.cases.length) {
+    $('caseList').innerHTML = '<p>まだ症例がありません。「新しい症例」か「USB から取り込む」から始めてください。</p>';
+    return;
+  }
+  $('caseList').innerHTML = '<table><thead><tr><th>日付</th><th>区分</th><th>牧場名</th><th>名号</th><th>手術・検査名</th><th>年度</th></tr></thead><tbody>'
+    + S.cases.slice(0, 30).map((c) => `<tr><td>${c.date ? compactToISO(c.date) : '-'}</td><td>${esc(c.kubun || '-')}</td><td>${esc(c.farm || '-')}</td><td>${esc(c.horse || '-')}</td><td>${esc(c.proc)}</td><td>${esc(c.fy)}</td></tr>`).join('')
+    + '</tbody></table>' + (S.cases.length > 30 ? `<p><small>ほか ${S.cases.length - 30} 件</small></p>` : '');
+}
+
+// ===================== 新しい症例 =====================
+function openNew(prefillDate, onCreated) {
+  S.newReturn = onCreated || null;
+  $('fNew').reset();
+  $('nDate').value = prefillDate && /^\d{4}-\d{2}-\d{2}$/.test(prefillDate) ? prefillDate : todayISO();
+  updatePreview(); show('vNew'); say(''); $('nFarm').focus();
+}
+function formValues() {
+  return {
+    iso: $('nDate').value, farm: cleanPart($('nFarm').value), horse: cleanPart($('nHorse').value), proc: cleanPart($('nProc').value),
+    kubun: (document.querySelector('input[name=nKubun]:checked') || {}).value || '手術',
+  };
+}
+function updatePreview() {
+  const v = formValues();
+  $('nPreview').textContent = v.iso ? `${fyOf(v.iso)}\\${caseFolderName(v.iso, v.farm || '(牧場名)', v.horse || '(名号)', v.proc || '(手術・検査名)')}` : '-';
+}
+async function createCase(ev) {
+  ev.preventDefault();
+  const v = formValues();
+  if (!v.iso || !v.farm || !v.horse || !v.proc) return say('日付・牧場名・名号・手術・検査名をすべて入れてください。', 'err');
+  const fy = fyOf(v.iso); const name = caseFolderName(v.iso, v.farm, v.horse, v.proc);
+  if ([...name].length > MAX_NAME_CHARS) return say(`名前が長すぎます(${[...name].length}文字)。${MAX_NAME_CHARS}文字以内にしてください。`, 'err');
+  const fyH = await S.root.getDirectoryHandle(fy, { create: true });
+  let exists = true;
+  try { await fyH.getDirectoryHandle(name); } catch (e) { if (e.name === 'NotFoundError') exists = false; else if (e.name !== 'TypeMismatchError') throw e; }
+  if (exists) return say(`同じ名前の症例がすでにあります:${fy}\\${name}`, 'err');
+  await fyH.getDirectoryHandle(name, { create: true });
+  S.rec.cases[`${fy}/${name}`] = { kubun: v.kubun, created: new Date().toISOString() };
+  await saveRec(REC_CASES, S.rec.cases);
+  await scanCases();
+  const key = `${fy}/${name}`;
+  if (S.newReturn) { const cb = S.newReturn; S.newReturn = null; cb(key); }
+  else { renderHome(); show('vHome'); }
+  say(`症例フォルダを作りました:${fy}\\${name}`, 'ok');
+}
+
+// ===================== 取り込み:USB を読む =====================
+async function walkDir(dir, prefix, out) {
+  for await (const [name, h] of dir.entries()) {
+    if (SKIP_RE.test(name)) continue;
+    const rel = prefix ? `${prefix}/${name}` : name;
+    if (h.kind === 'directory') await walkDir(h, rel, out);
+    else {
+      const f = await h.getFile();
+      out.push({ rel: rel.normalize('NFC'), name: name.normalize('NFC'), size: f.size, mtime: f.lastModified, file: f });
+    }
+  }
+}
+function entriesFromInput(files) {
+  return [...files]
+    .filter((f) => !(f.webkitRelativePath || f.name).split('/').some((seg) => SKIP_RE.test(seg)))
+    .map((f) => ({ rel: (f.webkitRelativePath || f.name).normalize('NFC'), name: f.name.normalize('NFC'), size: f.size, mtime: f.lastModified, file: f }));
+}
+// 取り込み元として選んではいけないフォルダ(手術記録フォルダの中・外側、古い年度フォルダ)
+async function sourceProblem(h) {
+  try {
+    if (await h.isSameEntry(S.root) || await S.root.resolve(h)) return ROOT_INSIDE_MSG;
+    if (await h.resolve(S.root)) return `「${h.name}」には手術記録フォルダが入っているので、取り込み元に選べません。USB の中のフォルダを選んでください。`;
+  } catch (_) { /* 確かめられないときは名前で判断する */ }
+  return problemByName(h.name);
+}
+const ROOT_INSIDE_MSG = '手術記録フォルダ(またはその写し)の中は、取り込み元に選べません。USB の中のフォルダを選んでください。';
+function problemByName(top) {
+  if (/^\d{8}\D\d{8}$/.test(top || '')) return '古い年度フォルダは、ここでは取り込めません(古い年度フォルダの移し替えは別の手順で行います)。';
+  return '';
+}
+// 中身の並びが手術記録フォルダと同じ(記録用フォルダがある/「〇〇年度\日付_牧場_名号_手術名」がある)なら止める
+function problemByEntries(entries) {
+  for (const e of entries) {
+    const segs = e.rel.split('/');
+    if (segs.includes(REC_DIR)) return ROOT_INSIDE_MSG;
+    for (let i = 0; i + 2 < segs.length; i++) if (FY_RE.test(segs[i]) && CASE_RE.test(segs[i + 1])) return ROOT_INSIDE_MSG;
+  }
+  return '';
+}
+function refuseSource(text) { S.entries = []; S.groups = []; renderGroups(); $('skipBar').hidden = true; say(text, 'err'); }
+async function loadFromHandle(h) {
+  const bad = await sourceProblem(h);
+  if (bad) return refuseSource(bad);
+  say('USB の中身を調べています…');
+  const entries = []; await walkDir(h, h.name, entries);
+  const bad2 = problemByEntries(entries);
+  if (bad2) return refuseSource(bad2);
+  prepareGroups(entries);
+}
+async function pickSource() {
+  let h;
+  try { h = await window.showDirectoryPicker({ id: 'usb', mode: 'read' }); } catch (e) { if (e.name === 'AbortError') return; throw e; }
+  await loadFromHandle(h);
+}
+function loadFromInput(files) {
+  const entries = entriesFromInput(files);
+  const bad = problemByName(entries.length ? entries[0].rel.split('/')[0] : '') || problemByEntries(entries);
+  if (bad) return refuseSource(bad);
+  prepareGroups(entries);
+}
+
+// フォルダの共通部分の深さ(rel の先頭から何段が全員同じか)
+function commonDepth(files) {
+  const parts = files.map((f) => f.rel.split('/').slice(0, -1));
+  const n = Math.min(...parts.map((x) => x.length)); let k = 0;
+  while (k < n && parts.every((x) => x[k] === parts[0][k])) k++;
+  return k;
+}
+// 1日分を「まとまり」に分ける:共通部分のすぐ下のフォルダごと。フォルダに分かれていないファイルは撮影時刻のあきで分ける
+function buildUnits(files) {
+  const k = commonDepth(files);
+  const byBranch = new Map();
+  for (const f of files) { const segs = f.rel.split('/'); const b = segs.length - 1 > k ? segs[k] : ''; if (!byBranch.has(b)) byBranch.set(b, []); byBranch.get(b).push(f); }
+  const units = [];
+  for (const [b, fs] of byBranch) {
+    if (b) { units.push({ label: b, files: fs, caseKey: '' }); continue; }
+    const sorted = [...fs].sort((x, y) => x.mtime - y.mtime); let cur = [];
+    for (const f of sorted) {
+      if (cur.length && f.mtime - cur[cur.length - 1].mtime > GAP_MINUTES * 60000) { units.push({ label: '', files: cur, caseKey: '' }); cur = []; }
+      cur.push(f);
+    }
+    if (cur.length) units.push({ label: '', files: cur, caseKey: '' });
+  }
+  const first = (u) => Math.min(...u.files.map((f) => f.mtime || 0));
+  return units.sort((a, b) => first(a) - first(b) || a.label.localeCompare(b.label));
+}
+function timeRange(files) {
+  const ts = files.map((f) => f.mtime).filter(Boolean);
+  if (!ts.length) return '';
+  const a = hhmm(Math.min(...ts)); const b = hhmm(Math.max(...ts));
+  return a === b ? a : `${a}〜${b}`;
+}
+const casesOn = (date) => S.cases.filter((c) => c.date && compactToISO(c.date) === date);
+function prepareGroups(entries) {
+  S.entries = entries;
+  let skipped = 0; let marked = 0; const fresh = [];
+  for (const e of entries) { const v = S.rec.imported[keyOf(e)]; if (!v) fresh.push(e); else if (v[1] === SKIP_MARK) marked++; else skipped++; }
+  S.skipped = skipped; S.skipMarked = marked;
+  const byDate = new Map();
+  for (const e of fresh) { const d = dateOf(e); if (!byDate.has(d)) byDate.set(d, []); byDate.get(d).push(e); }
+  S.groups = [...byDate].sort((a, b) => b[0].localeCompare(a[0])).map(([date, files]) => {
+    const units = buildUnits(files); const caseKey = defaultCase(date);
+    return { date, files, units, checked: true, caseKey, device: guessDevice(files), open: units.length > 1 && !caseKey && casesOn(date).length >= 2 };
+  });
+  renderGroups();
+  $('skipBar').hidden = !marked;
+  const done = `取り込み済み ${skipped} 件${marked ? `・「取り込まない」にした ${marked} 件` : ''}`;
+  if (!entries.length) say('選んだフォルダにファイルがありません。', 'err');
+  else if (!S.groups.length) say(`新しく取り込むものはありません(${done})。`, 'ok');
+  else say(`${S.groups.length} 日分の新しい書き出しがあります。症例と機器を確かめて「コピーする」を押してください。${skipped || marked ? `(${done}は表示していません)` : ''}`, 'info');
+}
+function defaultCase(date) {
+  const same = casesOn(date);
+  return same.length === 1 ? same[0].key : '';
+}
+function guessDevice(files) {
+  const votes = new Map();
+  for (const f of files) { const d = S.rec.devices[sigOf(f.name)]; if (d) votes.set(d, (votes.get(d) || 0) + 1); }
+  let best = ''; let n = 0;
+  for (const [d, c] of votes) if (c > n) { best = d; n = c; }
+  return best;
+}
+// 症例の選択肢:日付の近い順に 40 件+最近の 20 件(機器の時計が狂っていても最近の症例を選べるように)
+function caseOptions(date, selected, firstLabel) {
+  const t = Date.parse(date) || Date.now();
+  const dist = (c) => (c.date ? Math.abs(Date.parse(compactToISO(c.date)) - t) : Infinity);
+  const near = [...S.cases].sort((a, b) => dist(a) - dist(b)).slice(0, 40);
+  const list = [...near, ...S.cases.slice(0, 20).filter((c) => !near.includes(c))];
+  if (selected && !list.some((c) => c.key === selected)) { const c = S.cases.find((x) => x.key === selected); if (c) list.unshift(c); }
+  return `<option value="">${esc(firstLabel || '— 症例を選んでください —')}</option>`
+    + list.map((c) => `<option value="${esc(c.key)}"${c.key === selected ? ' selected' : ''}>${esc(caseLabel(c))}</option>`).join('');
+}
+function renderGroups() {
+  const box = $('groups');
+  if (!S.groups.length) { box.innerHTML = ''; $('copyBar').hidden = true; return; }
+  box.innerHTML = S.groups.map((g, i) => {
+    let img = 0, vid = 0, other = 0, bytes = 0;
+    for (const f of g.files) { const x = extOf(f.name); if (IMG_EXT.has(x)) img++; else if (VID_EXT.has(x)) vid++; else other++; bytes += f.size; }
+    const folders = [...new Set(g.files.map((f) => f.rel.split('/').slice(0, -1).join('/')))];
+    const examples = g.files.slice(0, 3).map((f) => esc(f.name)).join('、') + (g.files.length > 3 ? ' …' : '');
+    const tr = timeRange(g.files);
+    const units = g.units.length > 1 ? `<details class="units" data-i="${i}"${g.open ? ' open' : ''}>
+      <summary>この日の分は ${g.units.length} つのまとまりに分かれています。別の馬の分が混ざっているときは、ここで症例を分けてください</summary>
+      <table><tr><th>まとまり</th><th>時刻</th><th>数</th><th>症例</th></tr>
+      ${g.units.map((u, j) => `<tr><td>${esc(u.label || 'フォルダ分けなし')}<br><small>例:${esc(u.files[0].name)}</small></td><td>${esc(timeRange(u.files))}</td><td>${u.files.length}</td>
+        <td><select class="uCase" data-i="${i}" data-u="${j}">${caseOptions(g.date, u.caseKey, '(上で選んだ症例と同じ)')}</select>
+        <button type="button" class="uNew link" data-i="${i}" data-u="${j}">+ 新しい症例</button></td></tr>`).join('')}
+      </table></details>` : '';
+    return `<div class="card${g.checked ? '' : ' off'}" data-i="${i}">
+      <label><input type="checkbox" class="gChk" data-i="${i}"${g.checked ? ' checked' : ''}> <strong>${esc(g.date)}</strong> の書き出し</label>${tr ? ` <small>ファイルの時刻 ${esc(tr)}</small>` : ''}
+      <div class="meta">画像 ${img}・動画 ${vid}・その他 ${other}(合計 ${g.files.length} ファイル、${fmtBytes(bytes)})</div>
+      <div class="meta">例:${examples}<br>場所:${esc(folders.slice(0, 2).join('、'))}${folders.length > 2 ? ` ほか ${folders.length - 2} か所` : ''}</div>
+      <div class="row">症例:<select class="gCase" data-i="${i}">${caseOptions(g.date, g.caseKey)}</select>
+        <button type="button" class="gNew link" data-i="${i}">+ この日付で新しい症例を作る</button></div>
+      ${units}
+      <div class="row devs">機器:${DEVICES.map((d) => `<label class="${g.device === d ? 'on' : ''}"><input type="radio" name="dev${i}" class="gDev" data-i="${i}" value="${esc(d)}"${g.device === d ? ' checked' : ''}>${esc(d)}</label>`).join('')}</div>
+      <div class="acts"><button type="button" class="gSkip link" data-i="${i}">これは取り込まない(次から表示しない)</button></div>
+    </div>`;
+  }).join('');
+  $('copyBar').hidden = false;
+}
+async function skipGroup(i) {
+  const g = S.groups[i]; if (!g || S.busy) return;
+  const stamp = new Date().toISOString();
+  for (const e of g.files) S.rec.imported[keyOf(e)] = ['', SKIP_MARK, stamp];
+  await saveRec(REC_IMPORTED, S.rec.imported);
+  prepareGroups(S.entries);
+}
+async function unskip() {
+  for (const e of S.entries) { const v = S.rec.imported[keyOf(e)]; if (v && v[1] === SKIP_MARK) delete S.rec.imported[keyOf(e)]; }
+  await saveRec(REC_IMPORTED, S.rec.imported);
+  prepareGroups(S.entries);
+}
+
+// ===================== 取り込み:コピー =====================
+async function tryFile(dir, name) {
+  try { return await (await dir.getFileHandle(name)).getFile(); } catch (e) { if (e.name === 'NotFoundError' || e.name === 'TypeMismatchError') return null; throw e; }
+}
+function sameBytes(x, y) {
+  if (x.byteLength !== y.byteLength) return false;
+  const a = new Uint8Array(x); const b = new Uint8Array(y);
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+// 中身が同じか。読めないときは「違う」とみなす(別の名前で残す方が、消えるより安全)
+async function sameContent(a, b) {
+  if (a.size !== b.size) return false;
+  try {
+    if (a.size <= FULL_COMPARE_BYTES) return sameBytes(await a.arrayBuffer(), await b.arrayBuffer());
+    const CH = 1 << 20;
+    for (let i = 0; i < 8; i++) {
+      const p = Math.floor((a.size - CH) * i / 7);
+      if (!sameBytes(await a.slice(p, p + CH).arrayBuffer(), await b.slice(p, p + CH).arrayBuffer())) return false;
+    }
+    return true;
+  } catch (_) { return false; }
+}
+// 置き場所を決める:同じ名前が無ければその名前、中身まで同じものがあれば「すでにある」、違えば「名前 (2)」…
+async function placeFor(dir, name, file) {
+  const m = name.match(/^(.*?)(\.[^.]*)?$/); const base = m[1]; const ext = m[2] || '';
+  for (let n = 1; n < 10000; n++) {
+    const cand = n === 1 ? name : `${base} (${n})${ext}`;
+    const exist = await tryFile(dir, cand);
+    if (!exist) return { name: cand, same: false, renamed: n > 1 };
+    if (await sameContent(exist, file)) return { name: cand, same: true };
+  }
+  throw new Error('同じ名前のファイルが多すぎます');
+}
+function errText(e, reading) {
+  if (!e) return '不明なエラー';
+  if (e.name === 'QuotaExceededError') return '保存先の空き容量が足りません';
+  // 読み込み中の失敗は、ブラウザによって「network error」などと出るが、原因は USB 側
+  if (e.name === 'NotReadableError' || (reading && e.name !== 'NotAllowedError')) return 'USB から読めませんでした(USB が抜けた、またはファイルが変わった可能性があります)';
+  if (e.name === 'NotAllowedError' || e.name === 'SecurityError') return 'フォルダへの書き込みが許可されていません';
+  if (e.name === 'NotFoundError') return '症例フォルダが見つかりません(名前を変えたか、移した可能性があります)';
+  return e.message || e.name;
+}
+// files を dest へコピーする。全員に共通の上の階層は外し、分かれている階層だけ残す(1か所にまとまっていれば平らに入る)
+async function copyFiles(files, dest, tick) {
+  const r = { copied: 0, same: 0, renamed: 0, bytes: 0, ok: [], errors: [], aborted: false };
+  const k = commonDepth(files); const dirs = new Map();
+  const subDir = async (segs) => {
+    const key = segs.join('/');
+    if (!dirs.has(key)) { let d = dest; for (const x of segs) d = await d.getDirectoryHandle(cleanFileName(x), { create: true }); dirs.set(key, d); }
+    return dirs.get(key);
+  };
+  let consecutive = 0;
+  for (const e of files) {
+    let dir = null; let created = null; let reading = false;
+    try {
+      dir = await subDir(e.rel.split('/').slice(k, -1));
+      const place = await placeFor(dir, cleanFileName(e.name), e.file);
+      if (place.same) { r.same++; r.ok.push(e); }
+      else {
+        const fh = await dir.getFileHandle(place.name, { create: true }); created = place.name;
+        const w = await fh.createWritable();
+        reading = true; await e.file.stream().pipeTo(w); reading = false;
+        const got = await fh.getFile();
+        if (got.size !== e.size) throw new Error(`コピー後の大きさが元と違います(元 ${e.size} / コピー ${got.size})`);
+        created = null;
+        if (place.renamed) r.renamed++;
+        r.copied++; r.bytes += e.size; r.ok.push(e);
+      }
+      consecutive = 0;
+    } catch (err) {
+      if (created && dir) { try { await dir.removeEntry(created); } catch (_) { /* 消せなくても続ける */ } }   // 途中までのファイルを残さない
+      r.errors.push({ rel: e.rel, msg: errText(err, reading) });
+      if (++consecutive >= MAX_CONSECUTIVE_ERRORS) { r.aborted = true; tick(); break; }
+    }
+    tick();
+  }
+  return r;
+}
+async function doCopy() {
+  if (S.busy) return;
+  const sel = S.groups.filter((g) => g.checked);
+  if (!sel.length) return say('コピーするものにチェックを入れてください。', 'err');
+  for (const g of sel) {
+    if (g.units.some((u) => !(u.caseKey || g.caseKey))) return say(`${g.date} の書き出しの「症例」を選んでください(なければ「この日付で新しい症例を作る」)。`, 'err');
+    if (!g.device) return say(`${g.date} の書き出しの「機器」を選んでください。`, 'err');
+  }
+  // 症例ごとにまとめる(1日分を別々の症例に分けたときは、症例ごとに1回ずつ)
+  const jobs = [];
+  for (const g of sel) {
+    const by = new Map();
+    for (const u of g.units) { const key = u.caseKey || g.caseKey; if (!by.has(key)) by.set(key, []); by.get(key).push(...u.files); }
+    for (const [caseKey, files] of by) jobs.push({ g, caseKey, files });
+  }
+  S.busy = true; setBusy(true);
+  const total = jobs.reduce((n, j) => n + j.files.length, 0); let done = 0;
+  $('progress').hidden = false; $('pBar').max = total; $('pBar').value = 0;
+  const tick = () => { done++; $('pBar').value = done; $('pText').textContent = `${done} / ${total}`; };
+  const results = [];
+  try {
+    for (const j of jobs) {
+      const [fy, name] = j.caseKey.split('/');
+      let r;
+      try {
+        const caseDir = await (await S.root.getDirectoryHandle(fy)).getDirectoryHandle(name);
+        const dest = await caseDir.getDirectoryHandle(j.g.device, { create: true });
+        r = await copyFiles(j.files, dest, tick);
+      } catch (e) { r = { copied: 0, same: 0, renamed: 0, bytes: 0, ok: [], errors: [{ rel: '', msg: errText(e) }], aborted: false }; }
+      const stamp = new Date().toISOString();
+      for (const e of r.ok) { S.rec.imported[keyOf(e)] = [j.caseKey, j.g.device, stamp]; S.rec.devices[sigOf(e.name)] = j.g.device; }
+      await saveRec(REC_IMPORTED, S.rec.imported);
+      await saveRec(REC_DEVICES, S.rec.devices);
+      results.push({ j, r, fy, name });
+      if (r.aborted) break;   // 続けて失敗した(USB が抜けたなど)ときは、残りも止める
+    }
+  } catch (e) {
+    say('記録の保存中にエラーが出ました:' + errText(e), 'err');
+  } finally { S.busy = false; setBusy(false); $('progress').hidden = true; }
+  $('importResult').innerHTML = results.map(({ j, r, fy, name }) => `<div class="result${r.errors.length ? ' bad' : ''}">
+    <strong>${esc(j.g.date)} の書き出し → ${esc(fy)}\\${esc(name)}\\${esc(j.g.device)}</strong><br>
+    コピー ${r.copied} 件(${fmtBytes(r.bytes)}、大きさ確認済み)${r.same ? `/すでにあった ${r.same} 件(中身も同じ)` : ''}${r.renamed ? `/同じ名前で中身が違うものがあったので名前を変えて保存 ${r.renamed} 件` : ''}
+    ${r.errors.length ? `<br>うまくいかなかったもの ${r.errors.length} 件:${r.errors.slice(0, 5).map((x) => esc(`${x.rel} … ${x.msg}`)).join('<br>')}` : ''}
+  </div>`).join('');
+  const bad = results.some((x) => x.r.errors.length) || results.length < jobs.length;
+  prepareGroups(S.entries);
+  say(bad ? 'うまくいかなかったものがあります。下の結果を見て、USB を挿し直してからもう一度取り込んでください(コピーできた分は二重には入りません)。'
+    : 'コピーが終わりました。USB の中身はそのまま残っています。', bad ? 'err' : 'ok');
+}
+function setBusy(on) {
+  for (const id of ['btnCopy', 'btnPickSource', 'btnImportBack', 'sourceInput', 'btnUnskip']) $(id).disabled = on;
+}
+
+// ===================== 画面の動き =====================
+function guard(fn) {
+  return async (...a) => {
+    try { await fn(...a); } catch (e) { say('エラーが出ました:' + errText(e) + '(この文をそのまま Claude に伝えてください)', 'err'); }
+  };
+}
+$('btnPickRoot').addEventListener('click', guard(pickRoot));
+$('btnMakeRoot').addEventListener('click', guard(async () => useRoot(await S.picked.getDirectoryHandle(ROOT_NAME, { create: true }))));
+$('btnUseRoot').addEventListener('click', guard(async () => useRoot(S.picked)));
+$('btnResume').addEventListener('click', guard(async () => {
+  const h = await idbGet('root');
+  if (!h) return show('vSetup');
+  const p = await h.requestPermission({ mode: 'readwrite' });
+  if (p === 'granted') return openRoot(h);
+  say('許可されませんでした。もう一度押して「許可」を選んでください。', 'err');
+}));
+$('btnResumeOther').addEventListener('click', () => { $('rootChoice').hidden = true; show('vSetup'); });
+$('btnChangeRoot').addEventListener('click', () => { if (S.busy) return; $('rootChoice').hidden = true; show('vSetup'); });
+$('btnGoNew').addEventListener('click', () => openNew());
+$('btnGoImport').addEventListener('click', () => { S.groups = []; S.entries = []; renderGroups(); $('importResult').innerHTML = ''; show('vImport'); say(''); });
+$('btnImportBack').addEventListener('click', () => { renderHome(); show('vHome'); say(''); });
+$('btnNewCancel').addEventListener('click', () => {
+  if (S.newReturn) { S.newReturn = null; show('vImport'); } else { show('vHome'); }
+  say('');
+});
+$('fNew').addEventListener('submit', guard(async (ev) => {
+  ev.preventDefault();
+  if ($('btnCreate').disabled) return;           // 2回押しで二重に作らない
+  $('btnCreate').disabled = true;
+  try { await createCase(ev); } finally { $('btnCreate').disabled = false; }
+}));
+for (const id of ['nDate', 'nFarm', 'nHorse', 'nProc']) $(id).addEventListener('input', updatePreview);
+$('btnPickSource').addEventListener('click', guard(pickSource));
+$('sourceInput').addEventListener('change', (ev) => { if (ev.target.files.length) loadFromInput(ev.target.files); });
+$('btnUnskip').addEventListener('click', guard(unskip));
+$('btnCopy').addEventListener('click', guard(doCopy));
+$('groups').addEventListener('change', (ev) => {
+  const t = ev.target; const g = S.groups[Number(t.dataset.i)]; if (!g) return;
+  if (t.classList.contains('gChk')) g.checked = t.checked;
+  else if (t.classList.contains('gCase')) g.caseKey = t.value;
+  else if (t.classList.contains('gDev')) g.device = t.value;
+  else if (t.classList.contains('uCase')) g.units[Number(t.dataset.u)].caseKey = t.value;
+  renderGroups();
+});
+$('groups').addEventListener('toggle', (ev) => {   // 分け方の欄の開け閉めを覚えておく
+  const t = ev.target; if (!t.classList || !t.classList.contains('units')) return;
+  const g = S.groups[Number(t.dataset.i)]; if (g) g.open = t.open;
+}, true);
+$('groups').addEventListener('click', guard(async (ev) => {
+  const t = ev.target; const g = S.groups[Number(t.dataset.i)]; if (!g) return;
+  if (t.classList.contains('gNew')) openNew(g.date, (key) => { g.caseKey = key; renderGroups(); show('vImport'); });
+  else if (t.classList.contains('uNew')) { const u = g.units[Number(t.dataset.u)]; openNew(g.date, (key) => { u.caseKey = key; g.open = true; renderGroups(); show('vImport'); }); }
+  else if (t.classList.contains('gSkip')) await skipGroup(Number(t.dataset.i));
+}));
+window.addEventListener('beforeunload', (ev) => { if (S.busy) { ev.preventDefault(); ev.returnValue = ''; } });
+window.addEventListener('unhandledrejection', (ev) => say('エラーが出ました:' + errText(ev.reason), 'err'));
+
+// 自動テスト用の入口(画面からは使わない)
+window.TEST_HOOKS = {
+  useRoot: (h) => openRoot(h),
+  remember: (h) => idbSet('root', h),
+  loadSource: (h) => loadFromHandle(h),
+  state: S, fyOf, cleanPart, caseFolderName, sigOf, dateOf,
+};
+start().catch((e) => say('起動できませんでした:' + errText(e), 'err'));
+</script>
+</body>
+</html>

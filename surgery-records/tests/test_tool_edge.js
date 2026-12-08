@@ -1,0 +1,162 @@
+// 手術記録ツールを「壊しにいく」検証(実際の使い方で起こりそうな困った場面)。
+// 使い方: node test_tool_edge.js [htmlのパス(省略時は tools/手術記録ツール.html)]
+const H = require('./tool_harness');
+const { check, finish } = H.makeChecker();
+const htmlPath = H.path.resolve(process.argv[2] || H.path.join(__dirname, '../tools', H.TOOL_FILE));
+const R = 'OneDrive/手術記録';
+const HANA = '2026年度/20261208_A牧場_ハナ_関節鏡';
+const YUKI = '2026年度/20261208_B牧場_ユキ_関節鏡';
+const SORA = '2026年度/20261205_C牧場_ソラ_骨折';
+
+(async () => {
+  const { server, url } = await H.startServer(htmlPath);
+  const browser = await H.launch();
+  const page = await (await browser.newContext()).newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(url);
+  await H.installOpfs(page);
+  const groups = () => page.evaluate(() => TEST_HOOKS.state.groups.map((g) => ({
+    date: g.date, n: g.files.length, caseKey: g.caseKey, device: g.device,
+    units: (g.units || []).map((u) => ({ label: u.label, n: u.files.length, caseKey: u.caseKey })),
+  })));
+  const load = (p) => page.evaluate(async (p) => TEST_HOOKS.loadSource(await window.__dir(p, false)), p);
+
+  // 症例を用意:同じ日に2頭(ハナ・ユキ)、別の日に1頭(ソラ)、古い症例 70 件(4月〜6月)
+  await page.evaluate(async ({ R, HANA, YUKI, SORA }) => {
+    for (const k of [HANA, YUKI, SORA]) await window.__dir(`${R}/${k}`);
+    for (let i = 0; i < 70; i++) {
+      const d = new Date(2026, 3, 1 + i); const s = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+      await window.__dir(`${R}/2026年度/${s}_D牧場_古い馬${i}_検査`);
+    }
+    const r = await window.__dir(R); await TEST_HOOKS.remember(r); await TEST_HOOKS.useRoot(r);
+  }, { R, HANA, YUKI, SORA });
+  await page.click('#btnGoImport');
+
+  // ---- 1. 同じ日に2頭:フォルダごとに別の症例へ振り分けられるか ----
+  // X線の書き出しは馬ごとのフォルダ。ファイル名も大きさも同じ(中身は違う)
+  await page.evaluate(async () => {
+    await window.__write('XR/20261208/PAT_HANA/IM-0001-0001.jpg', [1, 1, 1, 1]);
+    await window.__write('XR/20261208/PAT_YUKI/IM-0001-0001.jpg', [2, 2, 2, 2]);
+  });
+  await load('XR');
+  let g = await groups();
+  check('1-1 同じ日の2頭分が、フォルダごとに分けて表示される', g.length === 1 && g[0].units.length === 2 && g[0].units.map((u) => u.label).join() === 'PAT_HANA,PAT_YUKI', g);
+  check('1-2 同じ日に症例が2つあるときは、症例を勝手に選ばない', g.length === 1 && g[0].caseKey === '', g);
+  check('1-3 分け方の欄が最初から開いている', await page.evaluate(() => !!document.querySelector('details.units[open]')));
+  if (g[0] && g[0].units.length === 2) {
+    await page.selectOption('.uCase[data-i="0"][data-u="0"]', HANA);
+    await page.selectOption('.uCase[data-i="0"][data-u="1"]', YUKI);
+    await page.check('.gDev[data-i="0"][value="X線"]');
+    await H.copyAndWait(page);
+    const a = await page.evaluate(async ({ R, HANA, YUKI }) => ({
+      hana: await window.__bytes(`${R}/${HANA}/X線/IM-0001-0001.jpg`).catch(() => null),
+      yuki: await window.__bytes(`${R}/${YUKI}/X線/IM-0001-0001.jpg`).catch(() => null),
+    }), { R, HANA, YUKI });
+    check('1-4 ハナの分はハナへ、ユキの分はユキへコピーされる', JSON.stringify(a) === JSON.stringify({ hana: [1, 1, 1, 1], yuki: [2, 2, 2, 2] }), a);
+  } else check('1-4 ハナの分はハナへ、ユキの分はユキへコピーされる', false, '振り分けられない');
+
+  // ---- 2. 名前も大きさも同じで中身が違うファイルを、黙って捨てないか ----
+  // 2-a 1回の取り込みの中で(同じ検査のシリーズ S1・S2 に同じ名前・同じ大きさ)
+  await page.evaluate(async () => {
+    await window.__write('XR2/20261205/S1/IM-0001-0001.jpg', [1, 1, 1]);
+    await window.__write('XR2/20261205/S2/IM-0001-0001.jpg', [2, 2, 2]);
+  });
+  await load('XR2');
+  await page.selectOption('.gCase[data-i="0"]', SORA);
+  await page.check('.gDev[data-i="0"][value="X線"]');
+  await H.copyAndWait(page);
+  let t = await page.evaluate(async ({ R, SORA }) => window.__tree(`${R}/${SORA}/X線`), { R, SORA });
+  check('2-1 同じ名前・同じ大きさでも中身が違えば2つとも残る(1回の取り込みの中)', Object.keys(t).length === 2, t);
+  // 2-b 後日、別の USB から同じ名前・同じ大きさ・違う中身
+  await page.evaluate(async () => { await window.__write('XR3/20261205/IM-0001-0002.jpg', [5, 5]); });
+  await load('XR3'); await page.selectOption('.gCase[data-i="0"]', SORA); await page.check('.gDev[data-i="0"][value="X線"]'); await H.copyAndWait(page);
+  await page.evaluate(async () => { await window.__write('XR4/20261205/IM-0001-0002.jpg', [6, 6]); });
+  await load('XR4'); await page.selectOption('.gCase[data-i="0"]', SORA); await page.check('.gDev[data-i="0"][value="X線"]'); await H.copyAndWait(page);
+  t = await page.evaluate(async ({ R, SORA }) => window.__tree(`${R}/${SORA}/X線`), { R, SORA });
+  check('2-2 後日の取り込みで同じ名前・同じ大きさ・違う中身 → 名前を変えて残す', Object.keys(t).filter((k) => k.startsWith('IM-0001-0002')).length === 2, t);
+  // 2-c 中身まで同じなら二重にしない
+  await page.evaluate(async () => { await window.__write('XR5/20261205/IM-0001-0002.jpg', [5, 5]); });
+  await load('XR5'); await page.selectOption('.gCase[data-i="0"]', SORA); await page.check('.gDev[data-i="0"][value="X線"]'); await H.copyAndWait(page);
+  t = await page.evaluate(async ({ R, SORA }) => window.__tree(`${R}/${SORA}/X線`), { R, SORA });
+  check('2-3 中身まで同じなら「すでにあった」として二重にしない', Object.keys(t).filter((k) => k.startsWith('IM-0001-0002')).length === 2 && (await page.textContent('#importResult')).includes('すでにあった 1 件'), t);
+
+  // ---- 3. 外側のフォルダ名の日付に引きずられないか ----
+  await page.evaluate(async () => { await window.__write('XR6/バックアップ20261101/20261205/IM-0009-0001.jpg', [9]); });
+  await load('XR6');
+  g = await groups();
+  check('3-1 日付はファイルにいちばん近いフォルダ名から取る', g.length === 1 && g[0].date === '2026-12-05', g);
+
+  // ---- 4. 取り込み元に手術記録フォルダ(やその中・外側)を選んでしまったとき ----
+  for (const [p, label] of [[R, '手術記録フォルダそのもの'], [`${R}/2026年度`, '手術記録フォルダの中'], ['OneDrive', '手術記録フォルダを含むフォルダ']]) {
+    await load(p);
+    g = await groups();
+    check(`4 取り込み元に「${label}」を選んだら止める`, g.length === 0 && (await H.msg(page)).includes('選べません'), { g: g.length, msg: await H.msg(page) });
+  }
+
+  // ---- 5. いらないファイル(私物の書類など)が毎回出続けないか ----
+  await page.evaluate(async () => { await window.__write('PU/20261130_私物/メモ.docx', [1, 2, 3]); });
+  await load('PU');
+  const hasSkip = await page.$('.gSkip[data-i="0"]');
+  check('5-1 「取り込まない」ボタンがある', !!hasSkip);
+  if (hasSkip) {
+    await page.click('.gSkip[data-i="0"]');
+    await load('PU');
+    check('5-2 「取り込まない」にしたものは次から出ない', (await groups()).length === 0 && (await H.msg(page)).includes('取り込まない'), await H.msg(page));
+    await H.clickAndWait(page, '#btnUnskip');
+    check('5-3 「取り込まない」を取り消せる', (await groups()).length === 1);
+  }
+
+  // ---- 6. 機器の時計が狂っていた(2000年)・症例が多いとき、最近の症例を選べるか ----
+  await page.evaluate(async () => { await window.__write('AR/20000101/IMG0001.JPG', [1]); });
+  await load('AR');
+  const opts = await page.$$eval('.gCase[data-i="0"] option', (os) => os.map((o) => o.value));
+  check('6-1 日付がずれていても、最近の症例が選択肢に入る', opts.includes(HANA), opts.length);
+
+  // ---- 7. USB の途中のファイルが読めなくなった(抜けた・壊れた) ----
+  await page.evaluate(async () => {
+    for (const n of ['0001', '0002', '0003']) await window.__write(`EN/20261205/IMG${n}.JPG`, [7, 7, 7]);
+  });
+  await load('EN');
+  await page.evaluate(async () => window.__rm('EN/20261205/IMG0002.JPG'));   // 読み込んだ後に消える
+  await page.selectOption('.gCase[data-i="0"]', SORA); await page.check('.gDev[data-i="0"][value="内視鏡"]'); await H.copyAndWait(page);
+  t = await page.evaluate(async ({ R, SORA }) => window.__tree(`${R}/${SORA}/内視鏡`), { R, SORA });
+  const r7 = await page.textContent('#importResult');
+  check('7-1 読めなかった1件だけ失敗として知らせ、ほかはコピーする', Object.keys(t).sort().join() === 'IMG0001.JPG,IMG0003.JPG' && r7.includes('うまくいかなかったもの 1 件'), { t, r7 });
+  check('7-3 失敗の理由は「USB から読めませんでした」(network error のような分かりにくい言葉にしない)', r7.includes('USB から読めませんでした') && !/network/i.test(r7), r7);
+  check('7-2 途中までの壊れたファイルを残さない', !Object.keys(t).some((k) => k.includes('0002')), t);
+
+  // ---- 8. 記録ファイルが壊れていても開けるか ----
+  await page.evaluate(async (R) => { await window.__write(`${R}/_ツールの記録/機器の覚え.json`, '{"壊れ'); }, R);
+  await page.evaluate(async (R) => TEST_HOOKS.useRoot(await window.__dir(R, false)), R);
+  check('8-1 記録ファイルが壊れていてもホーム画面が開く', await H.visible(page, 'vHome'), await H.msg(page));
+  check('8-2 壊れていたことを知らせる', (await H.msg(page)).includes('壊れていた'), await H.msg(page));
+  const recFiles = Object.keys(await page.evaluate(async (R) => window.__tree(`${R}/_ツールの記録`), R));
+  check('8-3 壊れていたファイルは控えを残す', recFiles.some((n) => n.startsWith('機器の覚え.json.壊れていた')), recFiles);
+
+  // ---- 9. 「うまく選べないとき」のボタンで手術記録フォルダを選んだとき ----
+  const work = H.fs.mkdtempSync(require('os').tmpdir() + '/edge-');
+  const fake = H.path.join(work, '手術記録');
+  H.fs.mkdirSync(H.path.join(fake, '_ツールの記録'), { recursive: true });
+  H.fs.mkdirSync(H.path.join(fake, '2026年度', '20261208_A牧場_ハナ_関節鏡', 'X線'), { recursive: true });
+  H.fs.writeFileSync(H.path.join(fake, '_ツールの記録', '取り込み済み.json'), '{}');
+  H.fs.writeFileSync(H.path.join(fake, '2026年度', '20261208_A牧場_ハナ_関節鏡', 'X線', 'a.jpg'), 'x');
+  await page.click('#btnGoImport');
+  await page.evaluate(() => { document.getElementById('msg').textContent = ''; });
+  await page.setInputFiles('#sourceInput', fake);
+  await page.waitForFunction(() => document.getElementById('msg').textContent.length > 0);
+  check('9-1 別の選び方でも手術記録フォルダは止める', (await groups()).length === 0 && (await H.msg(page)).includes('選べません'), await H.msg(page));
+  // 止めすぎない:私物の USB にたまたま「2026年度」という名前のフォルダがあっても取り込める
+  await page.evaluate(async () => { await window.__write('MYUSB/2026年度/20261207_領収書.pdf', [1]); });
+  await load('MYUSB');
+  check('9-2 「2026年度」という名前のフォルダがあるだけの USB は止めない', (await groups()).length === 1, await H.msg(page));
+  const own = H.path.join(work, 'MYUSB2', '2026年度'); H.fs.mkdirSync(own, { recursive: true }); H.fs.writeFileSync(H.path.join(own, '20261207_メモ.txt'), 'x');
+  await page.evaluate(() => { document.getElementById('msg').textContent = ''; });
+  await page.setInputFiles('#sourceInput', H.path.join(work, 'MYUSB2'));
+  await page.waitForFunction(() => document.getElementById('msg').textContent.length > 0);
+  check('9-3 別の選び方でも、名前だけ似ているフォルダは止めない', (await groups()).length === 1, await H.msg(page));
+
+  check('画面にエラーが出ていない', errors.length === 0, errors);
+  await browser.close(); server.close();
+  process.exit(finish());
+})().catch((e) => { console.error(e); process.exit(1); });
