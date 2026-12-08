@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<!-- 通信をすべて禁止する設定。このページは外部と一切やりとりできない -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>手術記録フォルダ 現状診断</title>
+<style>
+  :root { --fg:#1f2328; --sub:#57606a; --line:#d0d7de; --bg:#f6f8fa; --accent:#0b6bcb; --warn:#9a6700; }
+  * { box-sizing: border-box; }
+  body { font-family: "Yu Gothic UI", "Yu Gothic", "Hiragino Sans", "Meiryo", sans-serif; color: var(--fg); margin: 0; line-height: 1.7; background: #fff; }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 20px 64px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  .lead { color: var(--sub); margin: 0 0 16px; }
+  .box { border: 1px solid var(--line); border-radius: 10px; padding: 16px 20px; background: var(--bg); }
+  ol { margin: 0 0 12px; padding-left: 1.4em; }
+  small { color: var(--sub); }
+  .pick { display: inline-block; background: var(--accent); color: #fff; font-weight: bold; padding: 10px 22px; border-radius: 8px; cursor: pointer; font-size: 1.05rem; }
+  .pick input { display: none; }
+  .opts { margin-top: 12px; display: flex; flex-direction: column; gap: 4px; }
+  #status { margin: 16px 0; font-weight: bold; }
+  #status.err { color: #cf222e; }
+  .actions { position: sticky; top: 0; background: #fff; padding: 10px 0; border-bottom: 1px solid var(--line); display: flex; gap: 10px; align-items: center; z-index: 1; }
+  button { font: inherit; padding: 8px 18px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: bold; }
+  #copied { color: #1a7f37; font-weight: bold; }
+  #report h1 { font-size: 1.3rem; margin-top: 20px; }
+  #report h2 { font-size: 1.15rem; border-bottom: 2px solid var(--line); padding-bottom: 4px; margin-top: 28px; }
+  #report h3 { font-size: 1.02rem; margin-top: 20px; }
+  #report h4 { font-size: .95rem; margin-top: 14px; }
+  #report table { border-collapse: collapse; margin: 8px 0 12px; font-size: .92rem; }
+  #report th, #report td { border: 1px solid var(--line); padding: 4px 10px; text-align: left; vertical-align: top; }
+  #report th { background: var(--bg); }
+  #report code { background: var(--bg); padding: 0 4px; border-radius: 4px; }
+  #report ul { padding-left: 1.3em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>手術記録フォルダ 現状診断ツール</h1>
+  <p class="lead">フォルダの中身を<strong>読むだけ</strong>で、構成・容量・Excel台帳の形を調べます。ファイルの移動・変更・削除はしません。<br>
+  このページは<strong>通信を禁止する設定</strong>になっていて、データはこのPCの外に出ません。</p>
+
+  <div class="box">
+    <ol>
+      <li>下の「フォルダを選ぶ」を押して、年度フォルダ(例:<code>20260415ー20270331</code>)を選びます。</li>
+      <li>ブラウザに「○個のファイルをアップロードしますか?」と出たら「アップロード」を押します。<br>
+        <small>表示は「アップロード」ですが、このページは通信できないので、どこにも送信されません。</small></li>
+      <li>結果が出たら「結果をコピー」を押して、Claude との会話に貼り付けてください。</li>
+    </ol>
+    <label class="pick">フォルダを選ぶ<input type="file" id="picker" webkitdirectory directory multiple></label>
+    <div class="opts">
+      <label><input type="checkbox" id="optMask" checked> 名前の文字を伏せる(おすすめ。数字・記号と、術前・X線などの一般的な語だけ残します)</label>
+      <label><input type="checkbox" id="optCommon"> 多くの症例に共通する語(術式名など)も表示する <small>※牧場名・飼主名が多くの症例に出てくる場合は、それも表示されます</small></label>
+    </div>
+  </div>
+
+  <div id="status"></div>
+
+  <section id="result" hidden>
+    <div class="actions">
+      <button id="copy" class="primary">結果をコピー</button>
+      <button id="save">ファイルに保存</button>
+      <span id="copied"></span>
+    </div>
+    <div id="report"></div>
+  </section>
+  <textarea id="clip" style="position:absolute;left:-9999px;top:0" aria-hidden="true"></textarea>
+</main>
+
+<script>
+'use strict';
+// ===================== 設定 =====================
+const TOOL_VERSION = '1.0';
+const MAX_EXCEL_PARSE = 8;            // 中身まで調べる Excel の最大数(選んだフォルダ直下と1階層下)
+const MAX_EXCEL_BYTES = 60 * 1024 * 1024;
+const MAX_CSV_BYTES = 20 * 1024 * 1024;
+const WIN_PREFIX_CHARS = 50;          // C:\Users\名前\OneDrive\デスクトップ\ のおおよその文字数
+const WIN_PATH_LIMIT = 260;
+const SYS_FILE_RE = /^(desktop\.ini|thumbs\.db|ehthumbs\.db|\.ds_store|\._.+)$/i;
+const CATS = [
+  ['写真', ['jpg', 'jpeg', 'png', 'heic', 'heif', 'bmp', 'gif', 'tif', 'tiff', 'webp']],
+  ['動画', ['mp4', 'mov', 'avi', 'wmv', 'm4v', 'mts', 'm2ts', 'mkv', '3gp', 'mpg', 'mpeg']],
+  ['医用画像(DICOM)', ['dcm', 'dicom']],
+  ['PDF', ['pdf']],
+  ['Excel・CSV', ['xlsx', 'xlsm', 'xls', 'csv']],
+  ['Word・テキスト', ['doc', 'docx', 'txt', 'rtf']],
+  ['PowerPoint', ['ppt', 'pptx']],
+  ['音声', ['m4a', 'mp3', 'wav', 'aac']],
+  ['圧縮ファイル', ['zip', '7z', 'rar', 'lzh']],
+];
+// 伏せ字にしない一般的な語(個人を特定しない構造語・機器名)。英字は大文字で登録
+const KEEP_WORDS = new Set([
+  '手術', '症例', '術前', '術中', '術後', '写真', '画像', '動画', '記録', '台帳', '一覧', '集計', '年度', '年', '月', '日', '週',
+  '麻酔', '検査', '血液', '病理', '同意書', '同意', '入院', '退院', '経過', '報告', '報告書', '紹介', '紹介状', '請求', '見積',
+  '見積書', '診断', '書', 'カルテ', 'レントゲン', 'エコー', '内視鏡', '線', '新', '旧', '古い', 'しい', 'メモ', 'その他', '済',
+  '済み', '未', '用', 'コピー', 'バックアップ', 'フォルダ', 'フォルダー', 'デスクトップ', 'ドキュメント', 'ピクチャ', 'スクリーンショット',
+  'USERS', 'ONEDRIVE', 'DESKTOP', 'DOCUMENTS', 'PICTURES', 'SHEET', 'IMG', 'DSC', 'DSCN', 'MOV', 'MVI', 'VID', 'PXL', 'DJI',
+  'GOPR', 'SCREENSHOT', 'X', 'CT', 'MRI', 'DICOM', 'PDF', 'COPY',
+]);
+const CLASS_LABEL = { h: '漢', r: 'かな', k: 'カナ', l: '英', o: '字' };
+
+// ===================== 小道具 =====================
+const $ = (id) => document.getElementById(id);
+const fmtBytes = (n) => {
+  if (n < 1024) return n + ' B';
+  const u = ['KB', 'MB', 'GB', 'TB']; let i = -1;
+  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+  return (n >= 100 ? n.toFixed(0) : n.toFixed(1)) + ' ' + u[i];
+};
+const pad = (n) => String(n).padStart(2, '0');
+const fmtDate = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const pct = (a, b) => (b ? Math.round((a * 100) / b) + '%' : '-');
+const median = (arr) => {
+  if (!arr.length) return 0;
+  const s = [...arr].sort((a, b) => a - b); const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+const cell = (s) => String(s).replace(/\|/g, '｜').replace(/[\r\n]+/g, ' ');
+const extOf = (name) => { const m = name.match(/\.([A-Za-z0-9]{1,6})$/); return m ? m[1].toLowerCase() : ''; };
+const catOf = (ext) => {
+  if (!ext) return '拡張子なし';
+  for (const [c, list] of CATS) if (list.includes(ext)) return c;
+  return 'その他';
+};
+const serialToDate = (x) => {
+  const v = Number(x);
+  if (!(v > 1 && v < 2958465)) return null;
+  return new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10);
+};
+
+// ===================== 伏せ字 =====================
+function charClass(ch, prev) {
+  if (/[0-9０-９]/.test(ch)) return 'd';
+  if (ch === 'ー' || ch === 'ｰ' || ch === '〜') return (prev === 'k' || prev === 'r') && ch !== '〜' ? prev : 's';
+  if (/[\p{Script=Han}々〆]/u.test(ch)) return 'h';
+  if (/\p{Script=Hiragana}/u.test(ch)) return 'r';
+  if (/\p{Script=Katakana}/u.test(ch)) return 'k';
+  if (/[A-Za-zＡ-Ｚａ-ｚ]/.test(ch)) return 'l';
+  if (/[\s\p{P}\p{S}]/u.test(ch)) return 's';
+  return 'o';
+}
+function tokenize(s) {
+  const out = []; let cur = null; let prev = null;
+  for (const ch of s) {
+    const c = charClass(ch, prev);
+    if (cur && cur.c === c && c !== 's') cur.t += ch;
+    else { cur = { c, t: ch }; out.push(cur); }
+    prev = c;
+  }
+  return out;
+}
+const keepCache = new Map();
+// 一般語だけの組み合わせ(例:手術台帳 = 手術+台帳)なら残す
+function isKeepRun(t) {
+  if (keepCache.has(t)) return keepCache.get(t);
+  const s = t.toUpperCase(); const n = s.length; const ok = new Array(n + 1).fill(false); ok[0] = true;
+  for (let i = 1; i <= n && n <= 24; i++) for (let j = 0; j < i; j++) if (ok[j] && KEEP_WORDS.has(s.slice(j, i))) { ok[i] = true; break; }
+  const r = n <= 24 && ok[n];
+  keepCache.set(t, r); return r;
+}
+function maskText(s, opt) {
+  if (!opt.mask) return s;
+  return tokenize(s).map((t) => {
+    if (t.c === 'd' || t.c === 's') return t.t;
+    if (isKeepRun(t.t) || opt.common.has(t.t)) return t.t;
+    return `〔${CLASS_LABEL[t.c]}${[...t.t].length}〕`;
+  }).join('');
+}
+function maskFile(name, opt) {
+  const m = name.match(/^(.+)(\.[A-Za-z0-9]{1,6})$/);
+  return m ? maskText(m[1], opt) + m[2] : maskText(name, opt);
+}
+function maskPath(rel, opt) {
+  const segs = rel.split('/');
+  return segs.map((s, i) => (i === segs.length - 1 ? maskFile(s, opt) : maskText(s, opt))).join('/');
+}
+// 名前の「形」:数字は桁数、文字のかたまりは「語」
+function signature(name, isFile) {
+  const out = []; let lastWord = false;
+  for (const t of tokenize(isFile ? name.replace(/\.[A-Za-z0-9]{1,6}$/, '') : name)) {
+    if (t.c === 'd') { out.push(`[数${t.t.length}]`); lastWord = false; }
+    else if (t.c === 's') { out.push(t.t === ' ' || t.t === '　' ? '␣' : t.t); lastWord = false; }
+    else if (!lastWord) { out.push('[語]'); lastWord = true; }
+  }
+  return out.join('');
+}
+function commonWords(names) {
+  const uniq = [...new Set(names)];
+  const thr = Math.max(3, Math.ceil(uniq.length * 0.15));
+  const cnt = new Map();
+  for (const n of uniq) {
+    for (const w of new Set(tokenize(n).filter((t) => t.c !== 'd' && t.c !== 's').map((t) => t.t))) cnt.set(w, (cnt.get(w) || 0) + 1);
+  }
+  return new Set([...cnt].filter(([, c]) => c >= thr).map(([w]) => w));
+}
+const DATE_IN_NAME_RE = /(?:19|20)\d{2}[-_.\/年]?(?:0?[1-9]|1[0-2])[-_.\/月]?(?:0?[1-9]|[12]\d|3[01])/;
+
+// ===================== ZIP(xlsx)の読み取り =====================
+async function inflateRaw(u8) {
+  const ds = new DecompressionStream('deflate-raw');
+  const stream = new Blob([u8]).stream().pipeThrough(ds);
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+async function readZip(buf) {
+  const u8 = new Uint8Array(buf); const dv = new DataView(buf);
+  if (u8.length < 22 || u8[0] !== 0x50 || u8[1] !== 0x4b) throw new Error('NOTZIP');
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error('NOTZIP');
+  const count = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  const entries = new Map(); const dec = new TextDecoder('utf-8');
+  for (let i = 0; i < count && p + 46 <= u8.length; i++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true);
+    const csize = dv.getUint32(p + 20, true);
+    const nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+    const off = dv.getUint32(p + 42, true);
+    entries.set(dec.decode(u8.subarray(p + 46, p + 46 + nlen)), { method, csize, off });
+    p += 46 + nlen + xlen + clen;
+  }
+  return {
+    names: () => [...entries.keys()],
+    async text(name) {
+      const e = entries.get(name); if (!e) return null;
+      const start = e.off + 30 + dv.getUint16(e.off + 26, true) + dv.getUint16(e.off + 28, true);
+      const raw = u8.subarray(start, start + e.csize);
+      if (e.method === 0) return dec.decode(raw);
+      if (e.method === 8) return dec.decode(await inflateRaw(raw));
+      throw new Error('UNSUPPORTED');
+    },
+  };
+}
+
+// ===================== Excel(xlsx)の読み取り =====================
+const parseXml = (t) => (t == null ? null : new DOMParser().parseFromString(t, 'application/xml'));
+const els = (node, local) => (node ? [...node.getElementsByTagNameNS('*', local)] : []);
+const kids = (node, local) => (node ? [...node.children].filter((e) => e.localName === local) : []);
+function relId(el) {
+  for (const a of el.attributes) if (a.localName === 'id' && a.namespaceURI && a.namespaceURI.includes('relationships')) return a.value;
+  return el.getAttribute('r:id');
+}
+function parseRels(text) {
+  const m = new Map();
+  for (const r of els(parseXml(text), 'Relationship')) {
+    m.set(r.getAttribute('Id'), { target: r.getAttribute('Target') || '', type: r.getAttribute('Type') || '', mode: r.getAttribute('TargetMode') || '' });
+  }
+  return m;
+}
+function resolvePart(baseDir, target) {
+  if (target.startsWith('/')) return target.slice(1);
+  const out = baseDir.split('/').filter(Boolean);
+  for (const s of target.split('/')) { if (s === '..') out.pop(); else if (s && s !== '.') out.push(s); }
+  return out.join('/');
+}
+function richText(node) {
+  let s = '';
+  for (const ch of node.children) {
+    if (ch.localName === 't') s += ch.textContent;
+    else if (ch.localName === 'r') for (const t of ch.children) if (t.localName === 't') s += t.textContent;
+    // rPh(ふりがな)は無視
+  }
+  return s;
+}
+const colIndex = (ref) => { const m = /^\$?([A-Z]+)/.exec(ref); let n = 0; if (m) for (const ch of m[1]) n = n * 26 + (ch.charCodeAt(0) - 64); return n; };
+const colName = (n) => { let s = ''; while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; };
+function isDateCode(code) {
+  const c = code.replace(/"[^"]*"/g, '').replace(/\[[^\]]*\]/g, '').replace(/\\./g, '').replace(/General/gi, '');
+  return /[ymdhsg]/i.test(c);
+}
+const isBuiltinDate = (id) => (id >= 14 && id <= 22) || (id >= 27 && id <= 36) || (id >= 45 && id <= 47) || (id >= 50 && id <= 58);
+
+async function parseXlsx(file) {
+  const z = await readZip(await file.arrayBuffer());
+  const wbText = await z.text('xl/workbook.xml');
+  if (!wbText) throw new Error('NOTXLSX');
+  const wb = parseXml(wbText);
+  const wbRels = parseRels(await z.text('xl/_rels/workbook.xml.rels'));
+  const relOfType = (suffix, dflt) => { for (const r of wbRels.values()) if (r.type.endsWith(suffix)) return resolvePart('xl/', r.target); return dflt; };
+
+  const shared = [];
+  for (const si of els(parseXml(await z.text(relOfType('/sharedStrings', 'xl/sharedStrings.xml'))), 'si')) shared.push(richText(si));
+
+  const st = parseXml(await z.text(relOfType('/styles', 'xl/styles.xml')));
+  const numFmts = new Map();
+  for (const nf of els(st, 'numFmt')) numFmts.set(Number(nf.getAttribute('numFmtId')), nf.getAttribute('formatCode') || '');
+  const dateXf = kids(els(st, 'cellXfs')[0], 'xf').map((xf) => {
+    const id = Number(xf.getAttribute('numFmtId') || 0);
+    return numFmts.has(id) ? isDateCode(numFmts.get(id)) : isBuiltinDate(id);
+  });
+
+  const sheets = []; const links = [];
+  for (const s of els(wb, 'sheet')) {
+    const name = s.getAttribute('name') || '';
+    const hidden = (s.getAttribute('state') || 'visible') !== 'visible';
+    const rel = wbRels.get(relId(s));
+    if (!rel) continue;
+    if (!rel.type.endsWith('/worksheet')) { sheets.push({ name, hidden, kind: 'グラフシートなど' }); continue; }
+    const path = resolvePart('xl/', rel.target);
+    const dir = path.slice(0, path.lastIndexOf('/') + 1);
+    const doc = parseXml(await z.text(path));
+    const sRels = parseRels(await z.text(dir + '_rels/' + path.slice(dir.length) + '.rels'));
+
+    // セルを読む
+    const rows = []; let rIdx = 0; let formulaCount = 0; const sharedF = new Map();
+    for (const row of kids(els(doc, 'sheetData')[0], 'row')) {
+      rIdx = row.getAttribute('r') ? Number(row.getAttribute('r')) : rIdx + 1;
+      const cells = new Map(); let cIdx = 0;
+      for (const c of kids(row, 'c')) {
+        const ref = c.getAttribute('r');
+        cIdx = ref ? colIndex(ref) : cIdx + 1;
+        const t = c.getAttribute('t') || 'n';
+        const sIdx = Number(c.getAttribute('s') || 0);
+        let v = null, f = null, is = null;
+        for (const ch of c.children) { if (ch.localName === 'v') v = ch.textContent; else if (ch.localName === 'f') f = ch; else if (ch.localName === 'is') is = ch; }
+        if (f) {
+          formulaCount++;
+          let ft = f.textContent || '';
+          const si = f.getAttribute('si');
+          if (f.getAttribute('t') === 'shared' && si != null) { if (ft) sharedF.set(si, ft); else ft = sharedF.get(si) || ''; }
+          if (/HYPERLINK\s*\(/i.test(ft)) {
+            const pure = ft.match(/HYPERLINK\s*\(\s*"((?:[^"]|"")*)"\s*[,)]/i);
+            const any = ft.match(/"((?:[^"]|"")*)"/);
+            links.push({ src: 'formula', sheet: name, cell: colName(cIdx) + rIdx, target: pure ? pure[1].replace(/""/g, '"') : (any ? any[1].replace(/""/g, '"') : ''), built: !pure });
+          }
+        }
+        let val = null, type = null;
+        if (t === 's') { val = shared[Number(v)] ?? ''; type = 'text'; }
+        else if (t === 'inlineStr') { val = is ? richText(is) : ''; type = 'text'; }
+        else if (t === 'str') { val = v ?? ''; type = 'text'; }
+        else if (t === 'b') { val = v; type = 'bool'; }
+        else if (t === 'e') { val = v; type = 'error'; }
+        else if (t === 'd') { val = v; type = 'date'; }
+        else if (v !== null && v !== '') { val = v; type = dateXf[sIdx] ? 'date' : 'num'; }
+        if (val === null || String(val).trim() === '') continue;
+        cells.set(cIdx, { val: String(val), type });
+      }
+      if (cells.size) rows.push({ r: rIdx, cells });
+    }
+
+    // 見出し行:上から15行以内で、文字のセルが3つ以上ある最初の行
+    // (表の列が2つしかない場合は2つ以上)
+    let hdr = null;
+    const need = Math.max(2, Math.min(3, rows.reduce((m, r) => Math.max(m, r.cells.size), 0)));
+    for (const row of rows.slice(0, 15)) {
+      if ([...row.cells.values()].filter((x) => x.type === 'text').length >= need) { hdr = row; break; }
+    }
+    // 入力規則(プルダウン)
+    const dv = new Map();
+    for (const d of els(doc, 'dataValidation')) {
+      let sq = d.getAttribute('sqref');
+      if (!sq) { const e = kids(d, 'sqref')[0]; sq = e ? e.textContent : ''; }
+      const kind = (d.getAttribute('type') || '') === 'list' ? 'プルダウン' : '入力制限';
+      for (const rng of (sq || '').split(/\s+/)) {
+        const m = rng.match(/^\$?([A-Z]+)\$?\d*(?::\$?([A-Z]+)\$?\d*)?$/);
+        if (!m) continue;
+        const a = colIndex(m[1]); const b = m[2] ? colIndex(m[2]) : a;
+        for (let k = a; k <= b && k - a < 200; k++) if (!dv.has(k) || kind === 'プルダウン') dv.set(k, kind);
+      }
+    }
+    const cols = new Map(); let dataRows = 0, titleRows = 0; const extraCols = new Set();
+    if (hdr) {
+      for (const [ci, x] of hdr.cells) cols.set(ci, { title: x.val, filled: 0, types: {}, distinct: new Set(), dmin: null, dmax: null });
+      for (const row of rows) {
+        if (row.r < hdr.r) { titleRows++; continue; }
+        if (row.r === hdr.r) continue;
+        dataRows++;
+        for (const [ci, x] of row.cells) {
+          const col = cols.get(ci);
+          if (!col) { extraCols.add(ci); continue; }
+          col.filled++; col.types[x.type] = (col.types[x.type] || 0) + 1;
+          if (col.distinct.size < 5000) col.distinct.add(x.val);
+          if (x.type === 'date') {
+            const d = /^\d+(\.\d+)?$/.test(x.val) ? serialToDate(x.val) : x.val.slice(0, 10);
+            if (d) { if (!col.dmin || d < col.dmin) col.dmin = d; if (!col.dmax || d > col.dmax) col.dmax = d; }
+          }
+        }
+      }
+    }
+    // セルのハイパーリンク
+    for (const h of els(doc, 'hyperlink')) {
+      const r = sRels.get(relId(h));
+      if (r) links.push({ src: 'link', sheet: name, cell: h.getAttribute('ref') || '', target: r.target, built: false });
+      else if (h.getAttribute('location')) links.push({ src: 'link', sheet: name, cell: h.getAttribute('ref') || '', target: null, internal: true, built: false });
+    }
+    sheets.push({
+      name, hidden, kind: 'ワークシート', hdrRow: hdr ? hdr.r : null, titleRows, dataRows, extraCols: extraCols.size,
+      cols: [...cols].sort((a, b) => a[0] - b[0]).map(([ci, c]) => ({ col: colName(ci), ...c, distinct: c.distinct.size, dv: dv.get(ci) || '' })),
+      formulas: formulaCount, merged: els(doc, 'mergeCell').length,
+      table: [...sRels.values()].some((r) => r.type.endsWith('/table')), totalRows: rows.length,
+    });
+  }
+  // 他のブックへの参照
+  for (const n of z.names().filter((x) => /^xl\/externalLinks\/_rels\/.+\.rels$/.test(x))) {
+    for (const r of parseRels(await z.text(n)).values()) links.push({ src: 'external', sheet: '', cell: '', target: r.target, built: false });
+  }
+  return { sheets, links };
+}
+
+// ===================== リンクの分類と存在確認 =====================
+function linkKind(t) {
+  if (/^mailto:/i.test(t)) return 'メール';
+  if (/^https?:\/\//i.test(t)) return /sharepoint\.com|onedrive\.live\.com|1drv\.ms/i.test(t) ? 'OneDriveのWebアドレス' : 'Webアドレス';
+  if (/^file:/i.test(t) || /^[A-Za-z]:[\\/]/.test(t)) return '絶対パス(C:\\…の形)';
+  if (/^(\\\\|\/\/)/.test(t)) return 'ネットワークパス(\\\\…の形)';
+  if (!t.trim()) return '空';
+  return '相対パス';
+}
+function toSegs(t) {
+  let s = t;
+  try { s = decodeURIComponent(s); } catch (_) { /* そのまま */ }
+  s = s.replace(/^file:\/*/i, '').replace(/^https?:\/\/[^/]+/i, '').split('?')[0];
+  return s.replace(/\\/g, '/').split('/').filter((x) => x !== '').map((x) => x.normalize('NFC'));
+}
+function classifyLink(L, A, wbDirParts) {
+  if (L.internal) return { kind: 'ブック内の移動', status: '—' };
+  const t = (L.target || '').trim();
+  let kind = linkKind(t);
+  if (L.src === 'external') kind = '他のExcelへの参照(' + kind + ')';
+  if (L.built) return { kind: '数式で組み立て(' + kind + ')', status: '判定不可' };
+  if (kind === 'メール' || kind === 'Webアドレス' || kind === '空') return { kind, status: '—' };
+  const segs = toSegs(t);
+  let rel = null;
+  if (kind === '相対パス') {
+    rel = wbDirParts.slice();
+    for (const s of segs) {
+      if (s === '..') { if (!rel.length) { rel = null; break; } rel.pop(); }
+      else if (s !== '.') rel.push(s);
+    }
+  } else {
+    const rootL = A.root.toLowerCase();
+    let idx = -1;
+    segs.forEach((s, i) => { if (s.toLowerCase() === rootL) idx = i; });
+    if (idx >= 0) rel = segs.slice(idx + 1);
+  }
+  if (rel === null) return { kind, status: kind.startsWith('OneDrive') ? '判定不可' : '選んだフォルダの外' };
+  const key = rel.join('/').toLowerCase();
+  const ok = key === '' || A.fileSet.has(key) || A.dirSet.has(key);
+  return { kind, status: ok ? '開ける' : '見つからない' };
+}
+function maskLinkTarget(t, opt) {
+  if (!t) return '';
+  if (/^https?:\/\//i.test(t)) {
+    const segs = toSegs(t);
+    return 'https://(アドレス省略)/…/' + segs.slice(-2).map((s) => maskText(s, opt)).join('/');
+  }
+  let s = t; try { s = decodeURIComponent(s); } catch (_) { /* そのまま */ }
+  return s.split(/([\\/])/).map((p) => (p === '/' || p === '\\' || /^[A-Za-z]:$/.test(p) || /^file:$/i.test(p) ? p : maskText(p, opt))).join('');
+}
+
+// ===================== CSV =====================
+async function parseCsv(file) {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  let text;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (_) { text = new TextDecoder('shift_jis').decode(buf); }
+  const lines = text.split(/\r?\n/).filter((l) => l.trim() !== '');
+  return { header: lines.length ? lines[0].replace(/^\uFEFF/, '').split(',').map((x) => x.replace(/^"|"$/g, '').trim()) : [], rows: Math.max(0, lines.length - 1) };
+}
+
+// ===================== 診断本体 =====================
+async function analyze(fileList, progress) {
+  const all = Array.from(fileList);
+  if (!all.length) throw new Error('選んだフォルダにファイルが見つかりませんでした。');
+  if (!all[0].webkitRelativePath) throw new Error('フォルダではなくファイルが選ばれたようです。「フォルダを選ぶ」から年度フォルダそのものを選んでください。');
+  const first = (all[0].webkitRelativePath || '').split('/');
+  const A = {
+    root: (first[0] || '(不明)').normalize('NFC'), ua: navigator.userAgent, total: 0, bytes: 0, sysCount: 0, locks: [],
+    entries: [], top: [], cases: new Map(), byCat: new Map(), byExt: new Map(), minT: Infinity, maxT: -Infinity,
+    excel: [], xls: [], otherExcel: 0, csv: [], fileSet: new Set(), dirSet: new Set(), inflateOK: typeof DecompressionStream === 'function',
+  };
+  const add = (map, key, size) => { const o = map.get(key) || { n: 0, bytes: 0 }; o.n++; o.bytes += size; map.set(key, o); };
+
+  for (const f of all) {
+    const parts = (f.webkitRelativePath || f.name).split('/').slice(1).map((s) => s.normalize('NFC'));
+    if (!parts.length) continue;
+    const name = parts[parts.length - 1];
+    const rel = parts.join('/');
+    if (SYS_FILE_RE.test(name)) { A.sysCount++; continue; }
+    if (name.startsWith('~$')) { A.locks.push(rel); continue; }
+    const ext = extOf(name);
+    const e = { parts, rel, name, ext, size: f.size, mtime: f.lastModified, file: f };
+    A.entries.push(e); A.total++; A.bytes += f.size;
+    if (f.lastModified) { A.minT = Math.min(A.minT, f.lastModified); A.maxT = Math.max(A.maxT, f.lastModified); }
+    add(A.byCat, catOf(ext), f.size); add(A.byExt, ext || '(なし)', f.size);
+    A.fileSet.add(rel.toLowerCase());
+    for (let i = 1; i < parts.length; i++) A.dirSet.add(parts.slice(0, i).join('/').toLowerCase());
+    if (parts.length === 1) A.top.push(e);
+    else {
+      const key = parts[0];
+      const c = A.cases.get(key) || { name: key, n: 0, bytes: 0, sub: new Set(), depth: 0, minT: Infinity, video: 0 };
+      c.n++; c.bytes += f.size; c.depth = Math.max(c.depth, parts.length - 1);
+      if (parts.length >= 3) c.sub.add(parts[1]);
+      if (f.lastModified) c.minT = Math.min(c.minT, f.lastModified);
+      A.cases.set(key, c);
+    }
+  }
+  if (!A.total) throw new Error('調べられるファイルがありませんでした(システムファイルだけでした)。');
+
+  // Excel / CSV
+  const xl = A.entries.filter((e) => e.ext === 'xlsx' || e.ext === 'xlsm').sort((a, b) => a.parts.length - b.parts.length);
+  const targets = xl.filter((e) => e.parts.length <= 2).slice(0, MAX_EXCEL_PARSE);
+  A.otherExcel = xl.length - targets.length;
+  A.xls = A.entries.filter((e) => e.ext === 'xls').map((e) => e.rel);
+  for (let i = 0; i < targets.length; i++) {
+    const e = targets[i];
+    progress(`Excel を調べています(${i + 1}/${targets.length})…`);
+    const r = { rel: e.rel, size: e.size, error: null, sheets: [], links: [] };
+    if (!A.inflateOK) r.error = 'このブラウザが古いため、Excel の中身を調べられません(Edge か Chrome の最新版で開いてください)';
+    else if (e.size > MAX_EXCEL_BYTES) r.error = '大きすぎるため中身は調べていません';
+    else {
+      try {
+        const p = await parseXlsx(e.file);
+        r.sheets = p.sheets;
+        const wbDir = e.parts.slice(0, -1);
+        r.links = p.links.map((L) => ({ ...L, ...classifyLink(L, A, wbDir) }));
+      } catch (err) {
+        r.error = (err && (err.message === 'NOTZIP' || err.message === 'NOTXLSX'))
+          ? '読み取れませんでした(パスワード付き・破損・中身が別形式の可能性)'
+          : '読み取り中にエラー:' + (err && err.message ? err.message : String(err));
+      }
+    }
+    A.excel.push(r);
+  }
+  for (const e of A.top.filter((x) => x.ext === 'csv' && x.size <= MAX_CSV_BYTES)) {
+    try { A.csv.push({ rel: e.rel, ...(await parseCsv(e.file)) }); } catch (_) { A.csv.push({ rel: e.rel, header: [], rows: 0, error: true }); }
+  }
+
+  const caseNames = [...A.cases.keys()];
+  const subNames = [...A.cases.values()].flatMap((c) => [...c.sub]);
+  const fileBases = A.entries.map((e) => e.name.replace(/\.[A-Za-z0-9]{1,6}$/, ''));
+  A.common = new Set([...commonWords(caseNames), ...commonWords(subNames), ...commonWords(fileBases)]);
+  return A;
+}
+
+// ===================== レポート作成(Markdown) =====================
+function envText(ua) {
+  const os = /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'Mac' : /Android/.test(ua) ? 'Android' : /Linux/.test(ua) ? 'Linux' : 'その他';
+  const br = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'その他';
+  return `${os}・${br}`;
+}
+function buildReport(A, opt) {
+  const L = []; const now = new Date();
+  const cases = [...A.cases.values()];
+  const N = cases.length;
+  const allLinks = A.excel.flatMap((x) => x.links.map((l) => ({ ...l, book: x.rel })));
+
+  L.push('# 手術記録フォルダ 現状診断レポート', '');
+  L.push(`- 作成日時: ${fmtDate(now)} ${pad(now.getHours())}:${pad(now.getMinutes())}(ツール版 ${TOOL_VERSION})`);
+  L.push(`- 調べたフォルダ: \`${maskText(A.root, opt)}\``);
+  L.push(`- 使った環境: ${envText(A.ua)}`);
+  L.push(opt.mask
+    ? '- 名前の表示: 伏せ字あり(〔漢2〕=漢字2文字、〔カナ3〕=カタカナ3文字、〔かな〕=ひらがな、〔英〕=英字、〔字〕=その他)'
+    : '- 名前の表示: 伏せ字なし(そのまま表示)');
+  L.push('');
+
+  // ---------- 1. 気づいた点 ----------
+  const F = [];
+  if (/^\d{6,9}\D+\d{6,9}$/.test(A.root)) F.push('年度ごとにフォルダを分ける運用です。年度が替わるたびに新しいフォルダを作り、中身を移す必要がある形です。');
+  const isAbs = (l) => l.kind.includes('絶対パス') || l.kind.includes('ネットワークパス');
+  const absN = allLinks.filter((l) => !l.kind.startsWith('数式') && isAbs(l)).length;
+  const builtAbsN = allLinks.filter((l) => l.kind.startsWith('数式') && isAbs(l)).length;
+  const webN = allLinks.filter((l) => l.kind.includes('OneDriveのWebアドレス')).length;
+  const relN = allLinks.filter((l) => l.kind === '相対パス').length;
+  const builtN = allLinks.filter((l) => l.kind.startsWith('数式で組み立て')).length;
+  const brokenN = allLinks.filter((l) => l.status === '見つからない').length;
+  const outsideN = allLinks.filter((l) => l.status === '選んだフォルダの外').length;
+  if (absN) F.push(`**Excel のリンクのうち ${absN} 件が「C:\\…」のような絶対パスです。** フォルダを移したりPCを替えたりすると、このリンクは切れます。`);
+  if (webN) F.push(`Excel のリンクのうち ${webN} 件が OneDrive の Web アドレスです。フォルダを移すと切れることがあります。`);
+  if (builtN) F.push(`Excel のリンクのうち ${builtN} 件は数式(HYPERLINK)で組み立てています。` + (builtAbsN ? `うち ${builtAbsN} 件は数式の中に「C:\\…」の絶対パスが書かれていて、フォルダを移すと切れます。` : '数式の中の場所の書き方次第で、移動すると切れます。'));
+  if (relN) F.push(`Excel のリンクのうち ${relN} 件は相対パスです(フォルダごと移しても切れにくい形)。`);
+  if (brokenN) F.push(`**今の時点で、リンク先が見つからないリンクが ${brokenN} 件あります。**(フォルダ名の変更・移動・削除の跡と思われます)`);
+  if (outsideN) F.push(`選んだフォルダの外を指すリンクが ${outsideN} 件あります(過去の年度フォルダなど)。`);
+  if (A.excel.length && !allLinks.length) F.push('Excel から症例フォルダへのリンクはありません。台帳とフォルダは名前で探して対応させる運用と思われます。');
+  const vid = A.byCat.get('動画');
+  if (vid && A.bytes && vid.bytes / A.bytes >= 0.4) F.push(`容量の ${pct(vid.bytes, A.bytes)} が動画です。移動・コピー・同期に時間がかかる主な原因です。`);
+  if (A.bytes >= 5 * 1024 ** 3) F.push(`合計 ${fmtBytes(A.bytes)} あります。OneDrive の空き容量と、丸ごとコピーにかかる時間に注意が必要な量です。`);
+  if (N >= 5) {
+    const sigs = new Map(); for (const c of cases) { const s = signature(c.name); sigs.set(s, (sigs.get(s) || 0) + 1); }
+    const topShare = Math.max(...sigs.values()) / N;
+    if (sigs.size > 1 && topShare < 0.8) F.push(`症例フォルダの名前の付け方が ${sigs.size} 通りあります(最も多い形でも全体の ${Math.round(topShare * 100)}%)。名前の付け方がそろっていません。`);
+    const noDate = cases.filter((c) => !DATE_IN_NAME_RE.test(c.name)).length;
+    if (noDate) F.push(`名前に日付が入っていない症例フォルダが ${noDate} 件あります。`);
+  }
+  const maxPath = A.entries.reduce((m, e) => Math.max(m, [...(A.root + '/' + e.rel)].length), 0);
+  if (maxPath + WIN_PREFIX_CHARS > WIN_PATH_LIMIT) F.push(`**とても長いパスがあります(最長 ${maxPath} 文字)。** 移動先によっては Windows の文字数制限(260文字)にかかり、コピーに失敗することがあります。`);
+  if (A.locks.length) F.push(`Excel の一時ファイル(~$ で始まるもの)が ${A.locks.length} 件あります。Excel を開いたままか、異常終了した跡です。`);
+  const looseTop = A.top.filter((e) => !['xlsx', 'xlsm', 'xls', 'csv'].includes(e.ext));
+  if (looseTop.length) F.push(`フォルダ直下に、症例フォルダに入っていないファイルが ${looseTop.length} 件あります。`);
+  for (const x of A.excel) {
+    const monthSheets = x.sheets.filter((s) => /[0-9０-９]+\s*月/.test(s.name)).length;
+    if (monthSheets >= 2) F.push(`台帳(${maskPath(x.rel, opt)})が月ごとにシートで分かれています(${monthSheets} シート)。年度をまたいだ集計がしにくい形です。`);
+  }
+  if (A.xls.length) F.push(`旧形式の Excel(.xls)が ${A.xls.length} 件あります。中身はこのツールでは調べられません。`);
+  L.push('## 1. 気づいた点', '');
+  if (F.length) F.forEach((f) => L.push('- ' + f)); else L.push('- 特に目立つ問題は見つかりませんでした。');
+  L.push('');
+
+  // ---------- 2. 全体の大きさ ----------
+  L.push('## 2. 全体の大きさ', '');
+  L.push('| 項目 | 値 |', '|---|---|');
+  L.push(`| ファイル数 | ${A.total.toLocaleString()} |`);
+  L.push(`| 合計容量 | ${fmtBytes(A.bytes)} |`);
+  L.push(`| 直下のフォルダ(症例フォルダと思われるもの) | ${N} |`);
+  L.push(`| 直下のファイル | ${A.top.length}(うち Excel・CSV ${A.top.length - looseTop.length}) |`);
+  if (isFinite(A.minT)) L.push(`| ファイルの更新日の範囲 | ${fmtDate(A.minT)} 〜 ${fmtDate(A.maxT)} |`);
+  L.push(`| 数えなかったファイル | システムファイル ${A.sysCount} 件、Excel 一時ファイル ${A.locks.length} 件 |`);
+  L.push('');
+
+  // ---------- 3. 中身の内訳 ----------
+  L.push('## 3. 中身の内訳(種類別)', '');
+  L.push('| 種類 | ファイル数 | 容量 | 容量の割合 |', '|---|---:|---:|---:|');
+  for (const [k, v] of [...A.byCat].sort((a, b) => b[1].bytes - a[1].bytes)) L.push(`| ${k} | ${v.n.toLocaleString()} | ${fmtBytes(v.bytes)} | ${pct(v.bytes, A.bytes)} |`);
+  L.push('');
+  if (A.byCat.has('拡張子なし')) L.push('- 「拡張子なし」は、画像診断装置から書き出した医用画像(DICOM)などの可能性があります。', '');
+  L.push('拡張子別(容量の大きい順・上位12):', '');
+  L.push('| 拡張子 | ファイル数 | 容量 |', '|---|---:|---:|');
+  for (const [k, v] of [...A.byExt].sort((a, b) => b[1].bytes - a[1].bytes).slice(0, 12)) L.push(`| ${k} | ${v.n.toLocaleString()} | ${fmtBytes(v.bytes)} |`);
+  L.push('');
+
+  // ---------- 4. 症例フォルダ ----------
+  L.push('## 4. 症例フォルダ', '');
+  if (!N) L.push('- 直下にフォルダがありません。', '');
+  else {
+    const withDate = cases.filter((c) => DATE_IN_NAME_RE.test(c.name)).length;
+    L.push(`- 症例フォルダの数: ${N}(名前に日付が入っているもの ${withDate})`);
+    L.push(`- 1フォルダあたりのファイル数: 中央値 ${median(cases.map((c) => c.n))}、最大 ${Math.max(...cases.map((c) => c.n))}`);
+    L.push(`- 1フォルダあたりの容量: 中央値 ${fmtBytes(median(cases.map((c) => c.bytes)))}、最大 ${fmtBytes(Math.max(...cases.map((c) => c.bytes)))}`);
+    L.push(`- フォルダの深さ(症例フォルダの中の階層): 最大 ${Math.max(...cases.map((c) => c.depth))}`);
+    L.push('');
+    L.push('### 名前の付け方(形の多い順)', '');
+    L.push('[数8] = 数字8桁、[語] = 文字のかたまり、␣ = 空白', '');
+    const sig = new Map();
+    for (const c of cases) { const s = signature(c.name); const o = sig.get(s) || { n: 0, ex: [] }; o.n++; if (o.ex.length < 2) o.ex.push(c.name); sig.set(s, o); }
+    L.push('| 形 | 件数 | 例 |', '|---|---:|---|');
+    for (const [s, o] of [...sig].sort((a, b) => b[1].n - a[1].n).slice(0, 10)) L.push(`| ${cell(s)} | ${o.n} | ${o.ex.map((x) => '`' + cell(maskText(x, opt)) + '`').join('、')} |`);
+    L.push('');
+    const subCnt = new Map(); for (const c of cases) for (const s of c.sub) subCnt.set(s, (subCnt.get(s) || 0) + 1);
+    const subCommon = [...subCnt].filter(([, n]) => n >= Math.max(2, Math.ceil(N * 0.3))).sort((a, b) => b[1] - a[1]);
+    L.push('### 症例フォルダの中のフォルダ(3割以上の症例にあるもの)', '');
+    if (subCommon.length) {
+      L.push('| フォルダ名 | ある症例の数 |', '|---|---:|');
+      for (const [s, n] of subCommon.slice(0, 15)) L.push(`| ${cell(maskText(s, opt))} | ${n} / ${N} |`);
+    } else L.push('- 共通のフォルダ分けはありません(症例フォルダの中は直接ファイルを置いている、またはばらばら)。');
+    L.push('');
+    const months = new Map();
+    for (const c of cases) if (isFinite(c.minT)) { const d = new Date(c.minT); const k = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; months.set(k, (months.get(k) || 0) + 1); }
+    if (months.size) {
+      L.push('### 月ごとの症例フォルダ数(フォルダ内で最も古いファイルの更新日で数えた目安)', '');
+      L.push('| 月 | 件数 |', '|---|---:|');
+      for (const [k, n] of [...months].sort().slice(-24)) L.push(`| ${k} | ${n} |`);
+      L.push('');
+    }
+  }
+
+  // ---------- 5. ファイル名 ----------
+  L.push('## 5. ファイル名の付け方(形の多い順・上位8)', '');
+  const fsig = new Map();
+  for (const e of A.entries) { const s = signature(e.name, true) + (e.ext ? '.' + e.ext : ''); const o = fsig.get(s) || { n: 0, ex: '' }; o.n++; if (!o.ex) o.ex = e.name; fsig.set(s, o); }
+  L.push('| 形 | 件数 | 例 |', '|---|---:|---|');
+  for (const [s, o] of [...fsig].sort((a, b) => b[1].n - a[1].n).slice(0, 8)) L.push(`| ${cell(s)} | ${o.n.toLocaleString()} | \`${cell(maskFile(o.ex, opt))}\` |`);
+  L.push('');
+
+  // ---------- 6. Excel ----------
+  L.push('## 6. Excel 台帳', '');
+  if (!A.excel.length) L.push('- 選んだフォルダの直下(と1階層下)に .xlsx / .xlsm はありませんでした。');
+  for (const x of A.excel) {
+    L.push(`### \`${cell(maskPath(x.rel, opt))}\`(${fmtBytes(x.size)})`, '');
+    if (x.error) { L.push('- ' + x.error, ''); continue; }
+    L.push(`- シート: ${x.sheets.length}(${x.sheets.map((s) => '「' + maskText(s.name, opt) + '」' + (s.hidden ? '(非表示)' : '')).join('、')})`, '');
+    for (const s of x.sheets) {
+      L.push(`#### シート「${cell(maskText(s.name, opt))}」`, '');
+      if (s.kind !== 'ワークシート') { L.push('- ' + s.kind, ''); continue; }
+      if (!s.totalRows) { L.push('- 空のシートです。', ''); continue; }
+      if (s.hdrRow == null) { L.push(`- 見出し行を自動で見つけられませんでした(データのある行: ${s.totalRows})。`, ''); continue; }
+      L.push(`- 見出し行: ${s.hdrRow} 行目(その上にタイトルなど ${s.titleRows} 行)/ データ行: ${s.dataRows}`);
+      L.push(`- 数式: ${s.formulas} / 結合セル: ${s.merged} / テーブル機能: ${s.table ? 'あり' : 'なし'}${s.extraCols ? ` / 見出しのない列にデータ: ${s.extraCols} 列` : ''}`);
+      L.push('');
+      L.push('| 列 | 見出し | 入力率 | 主な型 | 種類数 | 入力規則 | 日付の範囲 |', '|---|---|---:|---|---:|---|---|');
+      const TL = { text: '文字', num: '数値', date: '日付・時刻', bool: '真偽', error: 'エラー' };
+      for (const c of s.cols) {
+        const types = Object.entries(c.types).sort((a, b) => b[1] - a[1]).map(([t]) => TL[t] || t).join('・') || '-';
+        L.push(`| ${c.col} | ${cell(c.title)} | ${pct(c.filled, s.dataRows)} | ${types} | ${c.distinct} | ${c.dv || '-'} | ${c.dmin ? c.dmin + '〜' + c.dmax : '-'} |`);
+      }
+      L.push('');
+    }
+    if (x.links.length) {
+      L.push('#### リンク', '');
+      const g = new Map();
+      for (const l of x.links) {
+        const o = g.get(l.kind) || { n: 0, ok: 0, ng: 0, other: 0, ex: '' };
+        o.n++; if (l.status === '開ける') o.ok++; else if (l.status === '見つからない') o.ng++; else o.other++;
+        if (!o.ex && l.target) o.ex = l.target;
+        g.set(l.kind, o);
+      }
+      L.push('| リンクの種類 | 件数 | 開ける | 見つからない | 判定できない | 例 |', '|---|---:|---:|---:|---:|---|');
+      for (const [k, o] of g) L.push(`| ${cell(k)} | ${o.n} | ${o.ok} | ${o.ng} | ${o.other} | ${o.ex ? '`' + cell(maskLinkTarget(o.ex, opt)) + '`' : '-'} |`);
+      L.push('');
+      const ng = x.links.filter((l) => l.status === '見つからない').slice(0, 5);
+      if (ng.length) {
+        L.push('見つからないリンク(最大5件):', '');
+        for (const l of ng) L.push(`- シート「${maskText(l.sheet, opt)}」${l.cell}: \`${maskLinkTarget(l.target, opt)}\``);
+        L.push('');
+      }
+    } else L.push('- リンクはありません。', '');
+  }
+  if (A.otherExcel) L.push(`- ほかに、症例フォルダの奥に Excel が ${A.otherExcel} 件あります(中身は調べていません)。`, '');
+  for (const c of A.csv) {
+    L.push(`### CSV \`${cell(maskPath(c.rel, opt))}\``, '');
+    L.push(c.error ? '- 読み取れませんでした。' : `- 1行目: ${c.header.map((h) => cell(h)).join(' / ') || '(空)'} / 2行目以降: ${c.rows} 行`, '');
+  }
+
+  // ---------- 7. パスの長さ ----------
+  L.push('## 7. パス(場所の文字列)の長さ', '');
+  const lens = A.entries.map((e) => ({ e, n: [...(A.root + '/' + e.rel)].length })).sort((a, b) => b.n - a.n);
+  L.push(`- 最も長いパス: ${lens.length ? lens[0].n : 0} 文字(選んだフォルダ名から数えて)`);
+  L.push(`- Windows では、この前に「C:\\Users\\(名前)\\OneDrive\\デスクトップ\\」などが付きます(約${WIN_PREFIX_CHARS}文字)。合計が${WIN_PATH_LIMIT}文字を超えると、移動やコピーで失敗することがあります。`);
+  L.push(`- ${WIN_PATH_LIMIT - WIN_PREFIX_CHARS} 文字を超えるパス: ${lens.filter((x) => x.n > WIN_PATH_LIMIT - WIN_PREFIX_CHARS).length} 件 / 150 文字を超えるパス: ${lens.filter((x) => x.n > 150).length} 件`);
+  L.push('');
+  L.push('長い順(上位3):', '');
+  for (const x of lens.slice(0, 3)) L.push(`- ${x.n} 文字: \`${maskPath(A.root + '/' + x.e.rel, opt)}\``);
+  L.push('');
+
+  // ---------- 8. 大きいファイル ----------
+  L.push('## 8. 大きいファイル(上位5)', '');
+  L.push('| ファイル | 種類 | 容量 |', '|---|---|---:|');
+  for (const e of [...A.entries].sort((a, b) => b.size - a.size).slice(0, 5)) L.push(`| \`${cell(maskPath(e.rel, opt))}\` | ${catOf(e.ext)} | ${fmtBytes(e.size)} |`);
+  L.push('');
+
+  // ---------- 9. 限界 ----------
+  L.push('## 9. このツールでは分からないこと', '');
+  L.push('- 空のフォルダ(ファイルが1つもないフォルダ)は数えられません。');
+  L.push('- OneDrive の「クラウドのみ」か「このPCに保存済み」かは分かりません。');
+  L.push('- 旧形式(.xls)の Excel と、パスワード付きの Excel の中身。');
+  L.push('- Excel のセルの中身(飼主名・患者名など)は表示していません。見出し・件数・型だけです。');
+  return L.join('\n');
+}
+
+// ===================== Markdown → 画面表示 =====================
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const inline = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+const splitRow = (r) => r.replace(/^\|/, '').replace(/\|$/, '').split('|').map((s) => s.trim());
+function mdToHtml(md) {
+  const lines = md.split('\n'); let html = ''; let i = 0;
+  while (i < lines.length) {
+    const l = lines[i];
+    if (l.startsWith('|')) {
+      const rows = []; while (i < lines.length && lines[i].startsWith('|')) rows.push(lines[i++]);
+      const head = splitRow(rows[0]);
+      html += '<table><thead><tr>' + head.map((h) => '<th>' + inline(h) + '</th>').join('') + '</tr></thead><tbody>'
+        + rows.slice(2).map((r) => '<tr>' + splitRow(r).map((c) => '<td>' + inline(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
+      continue;
+    }
+    if (l.startsWith('- ')) { html += '<ul>'; while (i < lines.length && lines[i].startsWith('- ')) html += '<li>' + inline(lines[i++].slice(2)) + '</li>'; html += '</ul>'; continue; }
+    const h = l.match(/^(#{1,4}) (.*)$/);
+    if (h) { html += `<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`; i++; continue; }
+    if (l.trim()) html += '<p>' + inline(l) + '</p>';
+    i++;
+  }
+  return html;
+}
+
+// ===================== 画面の動き =====================
+let LAST = null; let LAST_MD = '';
+const options = () => ({ mask: $('optMask').checked, common: ($('optMask').checked && $('optCommon').checked && LAST) ? LAST.common : new Set() });
+function render() {
+  if (!LAST) return;
+  $('optCommon').disabled = !$('optMask').checked;
+  LAST_MD = buildReport(LAST, options());
+  $('report').innerHTML = mdToHtml(LAST_MD);
+  $('result').hidden = false;
+  $('copied').textContent = '';
+}
+function setStatus(msg, err) { const s = $('status'); s.textContent = msg; s.className = err ? 'err' : ''; }
+
+$('picker').addEventListener('change', async (ev) => {
+  const files = ev.target.files;
+  if (!files || !files.length) return;
+  $('result').hidden = true; LAST = null;
+  setStatus(`読み込み中…(ファイル ${files.length.toLocaleString()} 件)`);
+  try {
+    LAST = await analyze(files, (m) => setStatus(m));
+    render();
+    setStatus('診断が終わりました。下の結果を確認して「結果をコピー」を押してください。');
+  } catch (err) {
+    setStatus('途中でエラーが出ました:' + (err && err.message ? err.message : String(err)) + '(この文をそのまま Claude に伝えてください)', true);
+  }
+});
+$('optMask').addEventListener('change', render);
+$('optCommon').addEventListener('change', render);
+$('copy').addEventListener('click', async () => {
+  let ok = false;
+  try {
+    await Promise.race([navigator.clipboard.writeText(LAST_MD), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 1500))]);
+    ok = true;
+  } catch (_) {
+    const t = $('clip'); t.value = LAST_MD; t.select(); try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+  }
+  $('copied').textContent = ok ? 'コピーしました。Claude との会話に貼り付けてください。' : 'コピーできませんでした。「ファイルに保存」を使ってください。';
+});
+$('save').addEventListener('click', () => {
+  const now = new Date();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\uFEFF' + LAST_MD.replace(/\n/g, '\r\n')], { type: 'text/plain;charset=utf-8' }));
+  a.download = `現状診断_${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}.txt`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
+</script>
+</body>
+</html>
