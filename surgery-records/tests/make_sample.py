@@ -104,11 +104,20 @@ def main(out, root_name=DEFAULT_ROOT):
     dv = DataValidation(type="list", formula1='"去勢,開腹,骨折整復,関節鏡,喉頭形成"', allow_blank=True)
     ws.add_data_validation(dv)
     dv.add("G3:G500")
+    # 時刻・時間の列(Excel は短い時刻を指数表記で保存することがある)
+    ws.cell(row=2, column=11, value="麻酔開始")
+    ws.cell(row=2, column=12, value="麻酔時間")
+    for r in range(3, ws.max_row + 1):
+        ws.cell(row=r, column=11, value=0.30694444444444446).number_format = "h:mm"   # 7:22
+        ws.cell(row=r, column=12, value=0.0736111111111111 + (r - 3) * 0.01).number_format = "h:mm"  # 1:46〜
     # 月ごとのシート(よくある形)
     for m in ["4月", "5月"]:
         s = wb.create_sheet(m)
         s.append(["日付", "患者名", "術式", "備考"])
         s.append([datetime.date(2026, 4 if m == "4月" else 5, 20), "サクラ", "去勢", ""])
+    memo = wb.create_sheet("注意点")
+    memo["B2"] = "酸素切れ。"
+    memo["C2"] = "長期休養に関しては必ず多めに酸素の注文。酸素注文してもらった際の確認大切。"
     agg = wb.create_sheet("集計")
     agg.append(["術式", "件数"])
     agg.append(["去勢", '=COUNTIF(台帳!G:G,"去勢")'])

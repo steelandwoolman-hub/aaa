@@ -72,7 +72,7 @@
 <script>
 'use strict';
 // ===================== 設定 =====================
-const TOOL_VERSION = '1.0';
+const TOOL_VERSION = '1.1';
 const MAX_EXCEL_PARSE = 8;            // 中身まで調べる Excel の最大数(選んだフォルダ直下と1階層下)
 const MAX_EXCEL_BYTES = 60 * 1024 * 1024;
 const MAX_CSV_BYTES = 20 * 1024 * 1024;
@@ -129,6 +129,25 @@ const serialToDate = (x) => {
   if (!(v > 1 && v < 2958465)) return null;
   return new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10);
 };
+// Excel の日付・時刻の値を {kind:'date', v:'YYYY-MM-DD'} か {kind:'time', v:分} にする。
+// Excel は短い時刻を「7.3611111111111113E-2」のような指数表記で保存するので Number() で読む
+function excelDateTime(val) {
+  const n = Number(val);
+  if (val !== '' && isFinite(n)) {
+    if (n >= 0 && n < 1) return { kind: 'time', v: Math.round(n * 1440) };
+    const d = serialToDate(n);
+    return d ? { kind: 'date', v: d } : null;
+  }
+  const m = String(val).match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? { kind: 'date', v: m[1] } : null;
+}
+const fmtMinutes = (m) => `${Math.floor(m / 60)}:${pad(m % 60)}`;
+// 見出しに文章(メモ書きなど)が入っている場合は中身を出さない
+function headerText(t, opt) {
+  const len = [...t].length;
+  if (opt.mask && (len > 20 || /[。.]$/.test(t.trim()))) return `〔文章${len}字〕`;
+  return len > 30 ? [...t].slice(0, 30).join('') + '…' : t;
+}
 
 // ===================== 伏せ字 =====================
 function charClass(ch, prev) {
@@ -364,7 +383,7 @@ async function parseXlsx(file) {
     }
     const cols = new Map(); let dataRows = 0, titleRows = 0; const extraCols = new Set();
     if (hdr) {
-      for (const [ci, x] of hdr.cells) cols.set(ci, { title: x.val, filled: 0, types: {}, distinct: new Set(), dmin: null, dmax: null });
+      for (const [ci, x] of hdr.cells) cols.set(ci, { title: x.val, filled: 0, types: {}, distinct: new Set(), dmin: null, dmax: null, tmin: null, tmax: null });
       for (const row of rows) {
         if (row.r < hdr.r) { titleRows++; continue; }
         if (row.r === hdr.r) continue;
@@ -375,8 +394,9 @@ async function parseXlsx(file) {
           col.filled++; col.types[x.type] = (col.types[x.type] || 0) + 1;
           if (col.distinct.size < 5000) col.distinct.add(x.val);
           if (x.type === 'date') {
-            const d = /^\d+(\.\d+)?$/.test(x.val) ? serialToDate(x.val) : x.val.slice(0, 10);
-            if (d) { if (!col.dmin || d < col.dmin) col.dmin = d; if (!col.dmax || d > col.dmax) col.dmax = d; }
+            const d = excelDateTime(x.val);
+            if (d && d.kind === 'date') { if (!col.dmin || d.v < col.dmin) col.dmin = d.v; if (!col.dmax || d.v > col.dmax) col.dmax = d.v; }
+            if (d && d.kind === 'time') { if (col.tmin === null || d.v < col.tmin) col.tmin = d.v; if (col.tmax === null || d.v > col.tmax) col.tmax = d.v; }
           }
         }
       }
@@ -679,11 +699,12 @@ function buildReport(A, opt) {
       L.push(`- 見出し行: ${s.hdrRow} 行目(その上にタイトルなど ${s.titleRows} 行)/ データ行: ${s.dataRows}`);
       L.push(`- 数式: ${s.formulas} / 結合セル: ${s.merged} / テーブル機能: ${s.table ? 'あり' : 'なし'}${s.extraCols ? ` / 見出しのない列にデータ: ${s.extraCols} 列` : ''}`);
       L.push('');
-      L.push('| 列 | 見出し | 入力率 | 主な型 | 種類数 | 入力規則 | 日付の範囲 |', '|---|---|---:|---|---:|---|---|');
+      L.push('| 列 | 見出し | 入力率 | 主な型 | 種類数 | 入力規則 | 日付・時刻の範囲 |', '|---|---|---:|---|---:|---|---|');
       const TL = { text: '文字', num: '数値', date: '日付・時刻', bool: '真偽', error: 'エラー' };
       for (const c of s.cols) {
         const types = Object.entries(c.types).sort((a, b) => b[1] - a[1]).map(([t]) => TL[t] || t).join('・') || '-';
-        L.push(`| ${c.col} | ${cell(c.title)} | ${pct(c.filled, s.dataRows)} | ${types} | ${c.distinct} | ${c.dv || '-'} | ${c.dmin ? c.dmin + '〜' + c.dmax : '-'} |`);
+        const range = [c.dmin ? c.dmin + '〜' + c.dmax : '', c.tmin !== null ? fmtMinutes(c.tmin) + '〜' + fmtMinutes(c.tmax) : ''].filter(Boolean).join(' / ') || '-';
+        L.push(`| ${c.col} | ${cell(headerText(c.title, opt))} | ${pct(c.filled, s.dataRows)} | ${types} | ${c.distinct} | ${c.dv || '-'} | ${range} |`);
       }
       L.push('');
     }

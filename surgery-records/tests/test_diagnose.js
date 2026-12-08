@@ -37,6 +37,8 @@ const PATIENTS = ['サクラ', 'ミドリ', 'ハナコ', 'コタロウ', 'モモ
   check('年度フォルダ運用を指摘', md.includes('年度ごとにフォルダを分ける運用'));
   check('絶対パスのリンク 6 件を検出(数式は別に数える)', md.includes('Excel のリンクのうち 6 件が「C:\\…」'), md.match(/Excel のリンクのうち.*/)?.[0]);
   check('数式の中の絶対パスも指摘', md.includes('うち 1 件は数式の中に「C:\\…」の絶対パス'));
+  check('時刻の列を時:分で表示(指数表記にも対応)', /\| K \| 麻酔開始 \|[^\n]*\| 7:22〜7:22 \|/.test(md) && /\| L \| 麻酔時間 \|[^\n]*\| 1:46〜/.test(md), (md.match(/\| [KL] \| 麻酔.*/g) || []).join(' / '));
+  check('メモ書きの文章は見出しとして表示しない', !md.includes('酸素') && md.includes('〔文章'));
   check('列が2つの集計シートも見出しを読めた', md.includes('| A | 術式 |') && md.includes('| B | 件数 |'));
   check('OneDrive Web リンク 1 件を検出', md.includes('1 件が OneDrive の Web アドレス'));
   check('HYPERLINK 数式 1 件を検出', md.includes('1 件は数式(HYPERLINK)'));
@@ -111,6 +113,8 @@ const PATIENTS = ['サクラ', 'ミドリ', 'ハナコ', 'コタロウ', 'モモ
       sig: signature('2026.07.03 キララ 開腹'),
       keep: maskText('手術台帳', opt),
       kata: maskText('コーギー', opt),
+      sci: JSON.stringify(excelDateTime('7.3611111111111113E-2')),
+      serial: JSON.stringify(excelDateTime('46125')),
       drive: maskLinkTarget('C:\\Users\\vet\\OneDrive\\デスクトップ\\20260415ー20270331\\20260420_サクラ_去勢', opt),
     };
   });
@@ -124,6 +128,8 @@ const PATIENTS = ['サクラ', 'ミドリ', 'ハナコ', 'コタロウ', 'モモ
   check('部品: 名前の形', unit.sig === '[数4].[数2].[数2]␣[語]␣[語]', unit.sig);
   check('部品: 一般語の組み合わせは伏せない', unit.keep === '手術台帳', unit.keep);
   check('部品: 長音つきカタカナを1語として伏せる', unit.kata === '〔カナ4〕', unit.kata);
+  check('部品: 指数表記の時刻を読める(7.36E-2 → 1:46)', unit.sci === '{"kind":"time","v":106}', unit.sci);
+  check('部品: 日付のシリアル値を読める', unit.serial === '{"kind":"date","v":"2026-04-13"}', unit.serial);
   check('部品: リンク例はユーザー名と患者名を伏せる', unit.drive === 'C:\\Users\\〔英3〕\\OneDrive\\デスクトップ\\20260415ー20270331\\20260420_〔カナ3〕_〔漢2〕', unit.drive);
 
   // --- 異常系:システムファイルしかないフォルダ ---
