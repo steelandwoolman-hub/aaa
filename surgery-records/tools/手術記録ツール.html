@@ -51,6 +51,15 @@
   .units td { vertical-align: middle; }
   .units select { max-width: 340px; }
   .card .acts { margin-top: 6px; font-size: .9rem; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0 16px; max-width: 720px; }
+  .grid2 label { margin: 6px 0; }
+  .grid2 label > span { display: block; }
+  form input.short { width: 90px; display: inline-block; margin-right: 6px; }
+  form textarea { font: inherit; width: 100%; max-width: 720px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; display: block; }
+  #nMore { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; max-width: 760px; }
+  #nMore summary { cursor: pointer; }
+  .errtxt { color: var(--err); font-weight: bold; white-space: pre-wrap; }
+  #ledgerBox { margin: 8px 0; }
 </style>
 </head>
 <body>
@@ -92,8 +101,20 @@
       <button id="btnGoImport" class="primary big">USB から取り込む</button>
       <button id="btnGoNew" class="big">新しい症例</button>
     </div>
+    <div id="ledgerBox"></div>
     <h2>最近の症例</h2>
     <div id="caseList"></div>
+  </section>
+
+  <!-- 台帳をそろえる -->
+  <section id="vLedger" hidden>
+    <h2>台帳をそろえる</h2>
+    <p>台帳(手術記録台帳.xlsx)に行のない症例です。チェックしたものを、台帳のいちばん下に足します。<strong>すでにある行は変えません。</strong>書く前の台帳は「台帳のバックアップ」フォルダに残します。</p>
+    <p><small>Excel で台帳を開いているときは、閉じてから押してください。</small></p>
+    <div id="ledgerList"></div>
+    <p><button id="btnLedgerWrite" class="primary big">チェックしたものを台帳に書く</button></p>
+    <div id="ledgerResult"></div>
+    <p><button id="btnLedgerBack" class="link">← ホームに戻る</button></p>
   </section>
 
   <!-- 新しい症例 -->
@@ -109,11 +130,27 @@
       <label>牧場名<input id="nFarm" list="dlFarm" required></label>
       <label>名号 <small>生年を付けるときは 例:〇〇の2025</small><input id="nHorse" list="dlHorse" required></label>
       <label>手術・検査名<input id="nProc" list="dlProc" required></label>
+      <details id="nMore" open><summary>くわしく(台帳に入ります。空欄でもかまいません。あとから Excel の台帳で書くこともできます)</summary>
+        <div class="grid2">
+          <label>担当獣医<input id="nTanto" list="dlVet"></label>
+          <label>執刀医<input id="nSurgeon" list="dlVet"></label>
+          <label>麻酔医<input id="nAnesthetist" list="dlVet"></label>
+          <label>麻酔方法<input id="nAnesthesia" list="dlAnesthesia"></label>
+          <label>年齢<span><input id="nAge" class="short" inputmode="decimal"><input id="nAgeUnit" class="short" list="dlAgeUnit"></span></label>
+          <label>性別<input id="nSex" list="dlSex"></label>
+          <label>体重(kg)<input id="nWeight" inputmode="decimal"></label>
+          <label>家畜種類<input id="nSpecies" list="dlSpecies"></label>
+          <label>病名<input id="nDisease" list="dlDisease"></label>
+        </div>
+        <label>before comment(術前のメモ)<textarea id="nBefore" rows="3"></textarea></label>
+      </details>
       <p class="preview">作られるフォルダ:<code id="nPreview">-</code></p>
       <button type="submit" class="primary" id="btnCreate">作る</button>
       <button type="button" id="btnNewCancel">やめる</button>
     </form>
     <datalist id="dlFarm"></datalist><datalist id="dlHorse"></datalist><datalist id="dlProc"></datalist>
+    <datalist id="dlVet"></datalist><datalist id="dlAnesthesia"></datalist><datalist id="dlAgeUnit"></datalist>
+    <datalist id="dlSex"></datalist><datalist id="dlSpecies"></datalist><datalist id="dlDisease"></datalist>
   </section>
 
   <!-- 取り込み -->
@@ -140,7 +177,7 @@
 <script>
 'use strict';
 // ===================== 設定 =====================
-const TOOL_VERSION = '0.1';
+const TOOL_VERSION = '0.2';
 const ROOT_NAME = '手術記録';
 const REC_DIR = '_ツールの記録';              // 手術記録フォルダの中に作る記録用フォルダ
 const REC_IMPORTED = '取り込み済み.json';     // 取り込んだファイルの一覧(2回目は表示しない)
@@ -265,7 +302,7 @@ async function writeJson(dir, name, obj) {
 const saveRec = (name, obj) => writeJson(S.recDir, name, obj);
 
 // ===================== 状態 =====================
-const S = { root: null, recDir: null, rec: null, cases: [], picked: null, entries: [], groups: [], skipped: 0, skipMarked: 0, newReturn: null, busy: false, warnings: [] };
+const S = { root: null, recDir: null, rec: null, cases: [], picked: null, entries: [], groups: [], skipped: 0, skipMarked: 0, newReturn: null, busy: false, warnings: [], ledger: { exists: false, L: null, error: '' }, pending: [] };
 
 // ===================== 起動・フォルダの選択 =====================
 async function start() {
@@ -302,6 +339,7 @@ async function openRoot(h) {
       cases: await readJson(S.recDir, REC_CASES, {}),
     };
     await scanCases();
+    await refreshLedger();   // 台帳が読めなくても開く(ホームに理由を出す)
   } catch (e) {
     S.root = null;
     show('vResume'); $('resumeName').textContent = h.name;
@@ -328,24 +366,36 @@ async function scanCases() {
   S.cases = list;
   fillDatalists();
 }
+// 入力欄の候補:症例フォルダの名前・これまでの入力・台帳の値から、よく使う順
 function fillDatalists() {
-  const fill = (id, field) => {
+  const L = S.ledger && S.ledger.L;
+  const fill = (id, fields, extra = []) => {
     const cnt = new Map();
-    for (const c of S.cases) if (c[field]) cnt.set(c[field], (cnt.get(c[field]) || 0) + 1);
+    const add = (v, n = 1) => { v = String(v ?? '').trim(); if (v) cnt.set(v, (cnt.get(v) || 0) + n); };
+    for (const f of fields) {
+      for (const c of S.cases) add(c[f]);
+      for (const v of Object.values(S.rec.cases)) if (v.detail) add(v.detail[f]);
+      if (L && L.values.has(f)) for (const [v, n] of L.values.get(f)) add(v, n);
+    }
+    for (const e of extra) if (!cnt.has(e)) cnt.set(e, 0);
     $(id).innerHTML = [...cnt].sort((a, b) => b[1] - a[1]).map(([v]) => `<option value="${esc(v)}">`).join('');
   };
-  fill('dlFarm', 'farm'); fill('dlHorse', 'horse'); fill('dlProc', 'proc');
+  fill('dlFarm', ['farm']); fill('dlHorse', ['horse']); fill('dlProc', ['proc']);
+  fill('dlVet', ['tanto', 'surgeon', 'anesthetist']); fill('dlAnesthesia', ['anesthesia']); fill('dlAgeUnit', ['ageUnit'], ['歳', 'ヶ月', '日']);
+  fill('dlSex', ['sex'], ['牡', '牝', 'セン']); fill('dlSpecies', ['species']); fill('dlDisease', ['disease']);
 }
 function caseLabel(c) {
   return c.date ? `${compactToISO(c.date)} ${c.farm} ${c.horse} ${c.proc}(${c.fy})` : `${c.name}(${c.fy})`;
 }
 function renderHome() {
+  renderLedgerBox();
   if (!S.cases.length) {
     $('caseList').innerHTML = '<p>まだ症例がありません。「新しい症例」か「USB から取り込む」から始めてください。</p>';
     return;
   }
-  $('caseList').innerHTML = '<table><thead><tr><th>日付</th><th>区分</th><th>牧場名</th><th>名号</th><th>手術・検査名</th><th>年度</th></tr></thead><tbody>'
-    + S.cases.slice(0, 30).map((c) => `<tr><td>${c.date ? compactToISO(c.date) : '-'}</td><td>${esc(c.kubun || '-')}</td><td>${esc(c.farm || '-')}</td><td>${esc(c.horse || '-')}</td><td>${esc(c.proc)}</td><td>${esc(c.fy)}</td></tr>`).join('')
+  const inL = (c) => (S.ledger.error && S.ledger.exists ? '?' : inLedger(S.ledger.L, ledgerRowOf(c)) ? '済' : 'まだ');
+  $('caseList').innerHTML = '<table><thead><tr><th>日付</th><th>区分</th><th>牧場名</th><th>名号</th><th>手術・検査名</th><th>年度</th><th>台帳</th></tr></thead><tbody>'
+    + S.cases.slice(0, 30).map((c) => `<tr><td>${c.date ? compactToISO(c.date) : '-'}</td><td>${esc(c.kubun || '-')}</td><td>${esc(c.farm || '-')}</td><td>${esc(c.horse || '-')}</td><td>${esc(c.proc)}</td><td>${esc(c.fy)}</td><td>${inL(c)}</td></tr>`).join('')
     + '</tbody></table>' + (S.cases.length > 30 ? `<p><small>ほか ${S.cases.length - 30} 件</small></p>` : '');
 }
 
@@ -354,7 +404,24 @@ function openNew(prefillDate, onCreated) {
   S.newReturn = onCreated || null;
   $('fNew').reset();
   $('nDate').value = prefillDate && /^\d{4}-\d{2}-\d{2}$/.test(prefillDate) ? prefillDate : todayISO();
+  const ld = lastDetail();
+  for (const [id, k] of [['nTanto', 'tanto'], ['nSurgeon', 'surgeon'], ['nAnesthetist', 'anesthetist'], ['nAnesthesia', 'anesthesia'], ['nSpecies', 'species']]) $(id).value = ld[k] || '';
+  $('nAgeUnit').value = ld.ageUnit || '歳';
   updatePreview(); show('vNew'); say(''); $('nFarm').focus();
+}
+// 前回入れた詳細(担当獣医・執刀医などを最初から入れておくため)
+function lastDetail() {
+  let best = null;
+  for (const v of Object.values(S.rec.cases)) if (v.detail && (!best || (v.created || '') > (best.created || ''))) best = v;
+  return (best && best.detail) || {};
+}
+const DETAIL_INPUTS = { tanto: 'nTanto', surgeon: 'nSurgeon', anesthetist: 'nAnesthetist', anesthesia: 'nAnesthesia', age: 'nAge', ageUnit: 'nAgeUnit', sex: 'nSex', weight: 'nWeight', species: 'nSpecies', disease: 'nDisease', before: 'nBefore' };
+function detailValues() {
+  const d = {};
+  for (const [k, id] of Object.entries(DETAIL_INPUTS)) { const v = $(id).value.normalize('NFC').trim(); if (v) d[k] = v; }
+  if (!d.age) delete d.ageUnit;   // 年齢がないときは単位も入れない
+  for (const [k, id] of [['farm', 'nFarm'], ['horse', 'nHorse'], ['proc', 'nProc']]) { const v = $(id).value.normalize('NFC').trim(); if (v) d[k] = v; }   // 置き換え前の名前(台帳にはこちらを書く)
+  return d;
 }
 function formValues() {
   return {
@@ -377,13 +444,20 @@ async function createCase(ev) {
   try { await fyH.getDirectoryHandle(name); } catch (e) { if (e.name === 'NotFoundError') exists = false; else if (e.name !== 'TypeMismatchError') throw e; }
   if (exists) return say(`同じ名前の症例がすでにあります:${fy}\\${name}`, 'err');
   await fyH.getDirectoryHandle(name, { create: true });
-  S.rec.cases[`${fy}/${name}`] = { kubun: v.kubun, created: new Date().toISOString() };
+  S.rec.cases[`${fy}/${name}`] = { kubun: v.kubun, created: new Date().toISOString(), detail: detailValues() };
   await saveRec(REC_CASES, S.rec.cases);
   await scanCases();
   const key = `${fy}/${name}`;
+  // 台帳に1行足す(書けなくても症例フォルダはできている。後で「台帳をそろえる」から書ける)
+  let lmsg = ''; let lerr = false;
+  try {
+    const r = await writeLedger([ledgerRowOf(S.cases.find((c) => c.key === key))]);
+    if (r.added) lmsg = r.created ? `台帳(${LEDGER_NAME})を作って、1行目を書きました。` : '台帳に1行足しました。';
+  } catch (e) { lmsg = ledgerErrText(e); lerr = true; }
+  await refreshLedger();
   if (S.newReturn) { const cb = S.newReturn; S.newReturn = null; cb(key); }
   else { renderHome(); show('vHome'); }
-  say(`症例フォルダを作りました:${fy}\\${name}`, 'ok');
+  say(`症例フォルダを作りました:${fy}\\${name}${lmsg ? '\n' + lmsg : ''}`, lerr ? 'err' : 'ok');
 }
 
 // ===================== 取り込み:USB を読む =====================
@@ -692,6 +766,521 @@ function setBusy(on) {
   for (const id of ['btnCopy', 'btnPickSource', 'btnImportBack', 'sourceInput', 'btnUnskip']) $(id).disabled = on;
 }
 
+// ===================== 台帳(Excel)の読み書き =====================
+// 約束:行を下に足すだけ。すでにある行・書式・数式・ほかのシートは変えない。列は見出しの名前で探す。
+// 書く前に控え(台帳のバックアップ)を残し、書いた後に読み直して突き合わせる。合わなければ控えに戻す。
+const LEDGER_NAME = '手術記録台帳.xlsx';
+const LEDGER_SHEET = '症例一覧';
+const LEDGER_BACKUP_DIR = '台帳のバックアップ';
+const LEDGER_HEADER_SEARCH_ROWS = 10;       // 見出しを探す行数
+const LEDGER_COLS = [
+  { key: 'no', h: 'No', w: 6 }, { key: 'date', h: '年月日', w: 12 }, { key: 'kubun', h: '区分', w: 6 },
+  { key: 'tanto', h: '担当獣医', w: 10 }, { key: 'farm', h: '牧場名', w: 16 }, { key: 'horse', h: '名号', w: 18 },
+  { key: 'age', h: '年齢', w: 6 }, { key: 'ageUnit', h: '年齢(単位)', w: 9 }, { key: 'sex', h: '性別', w: 6 },
+  { key: 'weight', h: '体重', w: 8 }, { key: 'species', h: '家畜種類', w: 10 }, { key: 'disease', h: '病名', w: 20 },
+  { key: 'proc', h: '手術・検査名', w: 22 }, { key: 'surgeon', h: '執刀医', w: 10 }, { key: 'anesthetist', h: '麻酔医', w: 10 },
+  { key: 'anesthesia', h: '麻酔方法', w: 12 }, { key: 'before', h: 'before comment', w: 30 }, { key: 'after', h: 'after comment', w: 30 },
+  { key: 'reflection', h: '反省点', w: 30 }, { key: 'folder', h: 'フォルダ', w: 50 },
+];
+const normHead = (s) => String(s).normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+const HEAD_TO_KEY = new Map([...LEDGER_COLS.map((c) => [normHead(c.h), c.key]), [normHead('手術'), 'proc'], [normHead('手術名'), 'proc']]);
+const DETAIL_KEYS = ['tanto', 'age', 'ageUnit', 'sex', 'weight', 'species', 'disease', 'surgeon', 'anesthetist', 'anesthesia', 'before'];
+const NUMERIC_KEYS = new Set(['age', 'weight']);
+const NS_MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+const NS_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const NS_PKG = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const REL_HYPERLINK = NS_REL + '/hyperlink';
+const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n';
+const EXCEL_CELL_MAX = 32767;               // Excel の1つのセルに入る文字数の上限
+const BACKUP_KEEP_RECENT = 30;              // 台帳の控えは新しい30個+各月の最初の1つを残す
+const BACKUP_RE = /^手術記録台帳_(\d{8})-(\d{6})(?:-\d+)?\.xlsx$/;
+const TEST_FLAGS = { failAfterWrite: false };   // 自動テストで「書いた後の確認で食い違い」を起こすため
+
+class LedgerError extends Error { constructor(kind, message) { super(message); this.kind = kind; } }
+
+// ---- ZIP ----
+const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_TABLE[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+const streamBytes = async (u8, t) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(t)).arrayBuffer());
+const inflateRaw = (u8) => streamBytes(u8, new DecompressionStream('deflate-raw'));
+const deflateRaw = (u8) => streamBytes(u8, new CompressionStream('deflate-raw'));
+const utf8 = new TextEncoder(); const utf8d = new TextDecoder('utf-8');
+function zipRead(buf) {
+  const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf); const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  if (u8.length < 22 || dv.getUint32(0, true) !== 0x04034b50) throw new LedgerError('broken', 'Excel のファイルの形になっていません');
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new LedgerError('broken', 'ファイルの終わりが欠けています');
+  const count = dv.getUint16(eocd + 10, true); let p = dv.getUint32(eocd + 16, true);
+  const list = [];
+  for (let i = 0; i < count; i++) {
+    if (p + 46 > u8.length || dv.getUint32(p, true) !== 0x02014b50) throw new LedgerError('broken', 'ファイルの目次が壊れています');
+    const flags = dv.getUint16(p + 8, true);
+    if (flags & 1) throw new LedgerError('broken', 'パスワードが付いています');
+    const e = {
+      method: dv.getUint16(p + 10, true), time: dv.getUint16(p + 12, true), date: dv.getUint16(p + 14, true),
+      crc: dv.getUint32(p + 16, true), csize: dv.getUint32(p + 20, true), usize: dv.getUint32(p + 24, true),
+    };
+    const nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+    const off = dv.getUint32(p + 42, true);
+    e.name = utf8d.decode(u8.subarray(p + 46, p + 46 + nlen));
+    const start = off + 30 + dv.getUint16(off + 26, true) + dv.getUint16(off + 28, true);
+    e.raw = u8.subarray(start, start + e.csize);
+    if (e.raw.length !== e.csize) throw new LedgerError('broken', 'ファイルの中身が欠けています');
+    list.push(e); p += 46 + nlen + xlen + clen;
+  }
+  const byName = new Map(list.map((e) => [e.name, e]));
+  return {
+    list, has: (n) => byName.has(n),
+    async text(n) {
+      const e = byName.get(n); if (!e) return null;
+      if (e.method === 0) return utf8d.decode(e.raw);
+      if (e.method === 8) return utf8d.decode(await inflateRaw(e.raw));
+      throw new LedgerError('broken', '対応していない圧縮方式です');
+    },
+  };
+}
+function dosTime(d) { return { time: (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), date: ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate() }; }
+async function zipEntry(name, text) {
+  const u = utf8.encode(text); const raw = await deflateRaw(u);
+  return { name, method: 8, crc: crc32(u), csize: raw.length, usize: u.length, raw, ...dosTime(new Date()) };
+}
+function zipBuild(list) {
+  const parts = []; const central = []; let off = 0;
+  for (const e of list) {
+    const name = utf8.encode(e.name);
+    const lh = new Uint8Array(30 + name.length); const lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, 0x0800, true); lv.setUint16(8, e.method, true);
+    lv.setUint16(10, e.time, true); lv.setUint16(12, e.date, true); lv.setUint32(14, e.crc, true); lv.setUint32(18, e.csize, true); lv.setUint32(22, e.usize, true);
+    lv.setUint16(26, name.length, true); lh.set(name, 30);
+    const ch = new Uint8Array(46 + name.length); const cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(8, 0x0800, true); cv.setUint16(10, e.method, true);
+    cv.setUint16(12, e.time, true); cv.setUint16(14, e.date, true); cv.setUint32(16, e.crc, true); cv.setUint32(20, e.csize, true); cv.setUint32(24, e.usize, true);
+    cv.setUint16(28, name.length, true); cv.setUint32(42, off, true); ch.set(name, 46);
+    parts.push(lh, e.raw); central.push(ch); off += lh.length + e.raw.length;
+  }
+  const cdSize = central.reduce((n, c) => n + c.length, 0);
+  const end = new Uint8Array(22); const ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, list.length, true); ev.setUint16(10, list.length, true); ev.setUint32(12, cdSize, true); ev.setUint32(16, off, true);
+  return concatBytes([...parts, ...central, end]);
+}
+function concatBytes(arr) { const n = arr.reduce((s, a) => s + a.length, 0); const out = new Uint8Array(n); let o = 0; for (const a of arr) { out.set(a, o); o += a.length; } return out; }
+
+// ---- XML の小道具 ----
+const parseXml = (t) => (t == null ? null : new DOMParser().parseFromString(t, 'application/xml'));
+const xmlOk = (doc) => doc && !doc.getElementsByTagName('parsererror').length;
+const els = (node, local) => (node ? [...node.getElementsByTagNameNS('*', local)] : []);
+const kids = (node, local) => (node ? [...node.children].filter((e) => e.localName === local) : []);
+const xmlEsc = (s) => String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function relId(el) {
+  for (const a of el.attributes) if (a.localName === 'id' && a.namespaceURI && a.namespaceURI.includes('relationships')) return a.value;
+  return el.getAttribute('r:id');
+}
+function parseRels(text) {
+  const m = new Map();
+  for (const r of els(parseXml(text), 'Relationship')) m.set(r.getAttribute('Id'), { target: r.getAttribute('Target') || '', type: r.getAttribute('Type') || '' });
+  return m;
+}
+function resolvePart(baseDir, target) {
+  if (target.startsWith('/')) return target.slice(1);
+  const out = baseDir.split('/').filter(Boolean);
+  for (const s of target.split('/')) { if (s === '..') out.pop(); else if (s && s !== '.') out.push(s); }
+  return out.join('/');
+}
+function richText(node) {
+  let s = '';
+  for (const ch of node.children) {
+    if (ch.localName === 't') s += ch.textContent;
+    else if (ch.localName === 'r') for (const t of ch.children) if (t.localName === 't') s += t.textContent;
+  }
+  return s;
+}
+const colIndex = (ref) => { const m = /^\$?([A-Z]+)/.exec(ref); let n = 0; if (m) for (const ch of m[1]) n = n * 26 + (ch.charCodeAt(0) - 64); return n; };
+const colName = (n) => { let s = ''; while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; };
+function isDateCode(code) {
+  const c = code.replace(/"[^"]*"/g, '').replace(/\[[^\]]*\]/g, '').replace(/\\./g, '').replace(/General/gi, '');
+  return /[yd]/i.test(c) && !/[hs]/i.test(c);
+}
+const isBuiltinDate = (id) => (id >= 14 && id <= 17) || (id >= 27 && id <= 31) || (id >= 34 && id <= 36) || (id >= 50 && id <= 58);
+const serialToISO = (n) => { const d = new Date(Date.UTC(1899, 11, 30) + Math.round(n) * 86400000); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`; };
+const isoToSerial = (iso) => { const [y, m, d] = iso.split('-').map(Number); return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000); };
+function cellToISO(v) {
+  if (typeof v === 'number' && v > 20000 && v < 80000) return serialToISO(v);
+  const m = typeof v === 'string' && v.normalize('NFKC').match(/(\d{4})\D(\d{1,2})\D(\d{1,2})/);
+  return m ? `${m[1]}-${pad(m[2])}-${pad(m[3])}` : '';
+}
+const normKey = (s) => String(s || '').normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+const normFolder = (s) => String(s || '').normalize('NFC').trim().replace(/\//g, '\\').replace(/\\+$/, '');
+const tripleOf = (iso, horse, farm) => `${iso}|${normKey(horse)}|${normKey(farm)}`;
+
+// ---- 読む ----
+async function parseLedger(bytes) {
+  const z = zipRead(bytes);
+  const wbText = await z.text('xl/workbook.xml');
+  const wb = parseXml(wbText);
+  if (!xmlOk(wb)) throw new LedgerError('broken', 'Excel の中身(ブック)が読めません');
+  const wbRels = parseRels(await z.text('xl/_rels/workbook.xml.rels') || '');
+  const sheets = els(wb, 'sheet');
+  let sheetIdx = sheets.findIndex((s) => s.getAttribute('name') === LEDGER_SHEET); if (sheetIdx < 0) sheetIdx = 0;
+  const sh = sheets[sheetIdx]; const rel = sh && wbRels.get(relId(sh));
+  if (!rel) throw new LedgerError('broken', 'シートが見つかりません');
+  const sheetPath = resolvePart('xl', rel.target);
+  const sheetText = await z.text(sheetPath);
+  const doc = parseXml(sheetText);
+  if (!xmlOk(doc)) throw new LedgerError('broken', 'シートの中身が読めません');
+  const relsPath = sheetPath.replace(/([^/]+)$/, '_rels/$1.rels');
+  const relsText = await z.text(relsPath);
+  let ss = [];
+  const ssRel = [...wbRels.values()].find((r) => r.type.endsWith('/sharedStrings'));
+  if (ssRel) { const t = await z.text(resolvePart('xl', ssRel.target)); if (t) ss = els(parseXml(t), 'si').map(richText); }
+  const stRel = [...wbRels.values()].find((r) => r.type.endsWith('/styles'));
+  const stylesPath = stRel ? resolvePart('xl', stRel.target) : null;
+  const stylesText = stylesPath ? await z.text(stylesPath) : null;
+
+  const rows = []; let prevR = 0;
+  for (const row of els(doc, 'row')) {
+    const r = Number(row.getAttribute('r')) || prevR + 1; prevR = r;
+    const cells = new Map(); let prevC = 0;
+    for (const c of kids(row, 'c')) {
+      const ref = c.getAttribute('r'); const ci = ref ? colIndex(ref) : prevC + 1; prevC = ci;
+      const t = c.getAttribute('t') || 'n'; const s = c.getAttribute('s');
+      const vEl = kids(c, 'v')[0]; const fEl = kids(c, 'f')[0]; const isEl = kids(c, 'is')[0];
+      let v = null;
+      if (t === 's') v = vEl ? (ss[Number(vEl.textContent)] ?? '') : null;
+      else if (t === 'inlineStr') v = isEl ? richText(isEl) : null;
+      else if (t === 'str' || t === 'e') v = vEl ? vEl.textContent : null;
+      else if (t === 'b') v = vEl ? vEl.textContent === '1' : null;
+      else v = vEl && vEl.textContent !== '' ? Number(vEl.textContent) : null;
+      cells.set(ci, { v, s: s == null ? null : Number(s), f: !!fEl });
+    }
+    rows.push({ r, cells, hasValue: [...cells.values()].some((x) => (x.v !== null && x.v !== '') || x.f) });
+  }
+  // 見出しの行:上から10行の中で「年月日」と「名号」がある最初の行
+  let headerR = 0; const colOf = new Map();
+  for (const row of rows) {
+    if (row.r > LEDGER_HEADER_SEARCH_ROWS) break;
+    const m = new Map();
+    for (const [ci, c] of row.cells) { const k = typeof c.v === 'string' && HEAD_TO_KEY.get(normHead(c.v)); if (k && !m.has(k)) m.set(k, ci); }
+    if (m.has('date') && m.has('horse')) { headerR = row.r; for (const [k, ci] of m) colOf.set(k, ci); break; }
+  }
+  const L = { z, wbText, sheetIdx, sheetPath, sheetText, relsPath, relsText, stylesPath, stylesText, rows, headerR, colOf,
+    dataRows: [], lastDataR: headerR, maxNo: 0, folders: new Set(), triples: new Set(), values: new Map() };
+  if (!headerR) return L;
+  const get = (row, k) => { const ci = colOf.get(k); const c = ci && row.cells.get(ci); return c ? c.v : null; };
+  for (const row of rows) {
+    if (row.r <= headerR || !row.hasValue) continue;
+    L.dataRows.push(row); L.lastDataR = Math.max(L.lastDataR, row.r);
+    const no = get(row, 'no'); if (typeof no === 'number' && no > L.maxNo) L.maxNo = no;
+    const f = get(row, 'folder'); if (f) L.folders.add(normFolder(f));
+    const iso = cellToISO(get(row, 'date')); const horse = get(row, 'horse');
+    if (iso && horse) L.triples.add(tripleOf(iso, horse, get(row, 'farm')));
+    for (const k of colOf.keys()) {
+      const v = get(row, k); if (typeof v !== 'string' || !v.trim() || k === 'folder' || k === 'before' || k === 'after' || k === 'reflection') continue;
+      if (!L.values.has(k)) L.values.set(k, new Map());
+      const m = L.values.get(k); m.set(v.trim(), (m.get(v.trim()) || 0) + 1);
+    }
+  }
+  return L;
+}
+
+// ---- 新しく作る(見出しだけの台帳) ----
+async function createLedgerBytes() {
+  const n = LEDGER_COLS.length; const last = colName(n);
+  const head = LEDGER_COLS.map((c, i) => `<c r="${colName(i + 1)}1" s="1" t="inlineStr"><is><t>${xmlEsc(c.h)}</t></is></c>`).join('');
+  const cols = LEDGER_COLS.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c.w}" customWidth="1"/>`).join('');
+  const font = '<sz val="11"/><name val="游ゴシック"/><family val="3"/><charset val="128"/>';
+  const parts = [
+    ['[Content_Types].xml', `${XML_HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>`],
+    ['_rels/.rels', `${XML_HEAD}<Relationships xmlns="${NS_PKG}"><Relationship Id="rId1" Type="${NS_REL}/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/><Relationship Id="rId3" Type="${NS_REL}/extended-properties" Target="docProps/app.xml"/></Relationships>`],
+    ['docProps/core.xml', `${XML_HEAD}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>手術記録台帳</dc:title><dc:creator>手術記録ツール</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${new Date().toISOString().replace(/\.\d+Z$/, 'Z')}</dcterms:created></cp:coreProperties>`],
+    ['docProps/app.xml', `${XML_HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Microsoft Excel</Application></Properties>`],
+    ['xl/workbook.xml', `${XML_HEAD}<workbook xmlns="${NS_MAIN}" xmlns:r="${NS_REL}"><bookViews><workbookView/></bookViews><sheets><sheet name="${LEDGER_SHEET}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'${LEDGER_SHEET}'!$A$1:$${last}$1</definedName></definedNames><calcPr calcId="191029"/></workbook>`],
+    ['xl/_rels/workbook.xml.rels', `${XML_HEAD}<Relationships xmlns="${NS_PKG}"><Relationship Id="rId1" Type="${NS_REL}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${NS_REL}/styles" Target="styles.xml"/></Relationships>`],
+    ['xl/styles.xml', `${XML_HEAD}<styleSheet xmlns="${NS_MAIN}"><numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy/mm/dd"/></numFmts><fonts count="3"><font>${font}</font><font><b/>${font}</font><font><u/><color rgb="FF0563C1"/>${font}</font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDDEBF7"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top/><bottom style="thin"><color auto="1"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`],
+    ['xl/worksheets/sheet1.xml', `${XML_HEAD}<worksheet xmlns="${NS_MAIN}" xmlns:r="${NS_REL}"><dimension ref="A1:${last}1"/><sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="18.75"/><cols>${cols}</cols><sheetData><row r="1">${head}</row></sheetData><autoFilter ref="A1:${last}1"/><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>`],
+  ];
+  const list = []; for (const [name, text] of parts) list.push(await zipEntry(name, text));
+  return zipBuild(list);
+}
+// 新しく作った台帳の、最初の行に使う書式(日付・リンク・コメントの折り返し)
+const NEW_LEDGER_STYLES = { date: 2, folder: 3, before: 4, after: 4, reflection: 4 };
+
+// ---- 書式を探す(足す行の手本がないとき) ----
+function styleBook(stylesText) {
+  const doc = parseXml(stylesText);
+  const numFmts = new Map(els(doc, 'numFmt').map((n) => [Number(n.getAttribute('numFmtId')), n.getAttribute('formatCode') || '']));
+  const fonts = kids(els(doc, 'fonts')[0], 'font').map((f) => kids(f, 'u').length > 0);
+  const xfs = kids(els(doc, 'cellXfs')[0], 'xf').map((x) => ({ fmt: Number(x.getAttribute('numFmtId') || 0), font: Number(x.getAttribute('fontId') || 0) }));
+  return { numFmts, fonts, xfs };
+}
+function findDateStyle(L, edits) {
+  if (!L.stylesText) return null;
+  const b = styleBook(edits.styles || L.stylesText);
+  const i = b.xfs.findIndex((x) => isBuiltinDate(x.fmt) || (b.numFmts.has(x.fmt) && isDateCode(b.numFmts.get(x.fmt))));
+  if (i >= 0) return i;
+  // 日付の書式が1つもなければ、書式を1つ足す(すでにあるセルの見た目は変わらない)
+  let st = edits.styles || L.stylesText;
+  const m = st.match(/<cellXfs\b[^>]*>/); if (!m || !/<\/cellXfs>/.test(st)) return null;
+  st = st.replace(/<\/cellXfs>/, '<xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>');
+  st = st.replace(/(<cellXfs\b[^>]*\bcount=")(\d+)(")/, (_, a, n, c) => `${a}${Number(n) + 1}${c}`);
+  edits.styles = st;
+  return b.xfs.length;
+}
+function findLinkStyle(L) {
+  if (!L.stylesText) return null;
+  const b = styleBook(L.stylesText);
+  const i = b.xfs.findIndex((x) => b.fonts[x.font]);
+  return i >= 0 ? i : null;
+}
+
+// ---- 行を足す ----
+const HYPERLINKS_BEFORE = ['printOptions', 'pageMargins', 'pageSetup', 'headerFooter', 'rowBreaks', 'colBreaks', 'customProperties', 'cellWatches', 'ignoredErrors', 'smartTags', 'drawing', 'legacyDrawing', 'legacyDrawingHF', 'drawingHF', 'picture', 'oleObjects', 'controls', 'webPublishItems', 'tableParts', 'extLst'];
+const linkTarget = (rel) => rel.split('\\').map((seg) => seg.replace(/%/g, '%25').replace(/#/g, '%23').replace(/ /g, '%20')).join('/');
+function cellXml(ref, val, s) {
+  const sa = s != null ? ` s="${s}"` : '';
+  if (val === '' || val == null) return s != null ? `<c r="${ref}"${sa}/>` : '';
+  if (typeof val === 'number') return `<c r="${ref}"${sa}><v>${val}</v></c>`;
+  if (val.length > EXCEL_CELL_MAX) val = val.slice(0, EXCEL_CELL_MAX);
+  const sp = /^\s|\s$|\n/.test(val) ? ' xml:space="preserve"' : '';
+  return `<c r="${ref}"${sa} t="inlineStr"><is><t${sp}>${xmlEsc(val)}</t></is></c>`;
+}
+// rows: [{ date, kubun, farm, horse, proc, folder, ...詳細 }]。L は parseLedger の結果。defaults は手本の行がないときの書式
+async function appendLedgerRows(L, rows, defaults) {
+  if (!L.headerR) throw new LedgerError('header', '台帳の上から10行の中に「年月日」と「名号」の見出しが見つかりません');
+  const st = L.sheetText;
+  if (/<\w+:sheetData\b/.test(st)) throw new LedgerError('format', 'この台帳の形式には書き込めません');
+  const edits = {};
+  // 手本の行(いちばん下の、値のある行)の書式をまねる
+  const tmpl = L.rows.find((r) => r.r === L.lastDataR && r.r > L.headerR) || null;
+  const styleOf = new Map();
+  if (tmpl) {
+    for (const [ci, c] of tmpl.cells) if (c.s != null) styleOf.set(ci, c.s);
+  } else {
+    for (const [k, s] of Object.entries(defaults || {})) { const ci = L.colOf.get(k); if (ci && s != null) styleOf.set(ci, s); }
+  }
+  const dateCi = L.colOf.get('date');
+  if (dateCi && !styleOf.has(dateCi)) { const s = findDateStyle(L, edits); if (s != null) styleOf.set(dateCi, s); }
+  const folderCi = L.colOf.get('folder');
+  if (folderCi && !styleOf.has(folderCi)) { const s = findLinkStyle(L); if (s != null) styleOf.set(folderCi, s); }
+
+  // 行の XML
+  const first = L.lastDataR + 1; const lastR = L.lastDataR + rows.length;
+  let no = L.maxNo; const links = [];
+  const rowXml = rows.map((d, i) => {
+    const r = first + i; const vals = new Map();
+    for (const [k, ci] of L.colOf) {
+      let v = d[k];
+      if (k === 'no') v = ++no;
+      else if (k === 'date') v = d.date ? isoToSerial(d.date) : '';
+      else if (NUMERIC_KEYS.has(k) && typeof v === 'string' && /^\d+(\.\d+)?$/.test(v.normalize('NFKC').trim())) v = Number(v.normalize('NFKC').trim());
+      if (v !== undefined && v !== null && v !== '') vals.set(ci, v);
+    }
+    if (folderCi && d.folder) links.push({ ref: `${colName(folderCi)}${r}`, target: linkTarget(d.folder) });
+    const cols = [...new Set([...vals.keys(), ...styleOf.keys()])].sort((a, b) => a - b);
+    return `<row r="${r}">${cols.map((ci) => cellXml(`${colName(ci)}${r}`, vals.get(ci), styleOf.get(ci))).join('')}</row>`;
+  }).join('');
+
+  // sheetData:値のある最後の行のすぐ後ろに入れる(その下の「書式だけの空の行」で番号が重なるものは置き換える)
+  let s2;
+  const empty = st.match(/<sheetData\s*\/>/);
+  if (empty) s2 = st.replace(/<sheetData\s*\/>/, `<sheetData>${rowXml}</sheetData>`);
+  else {
+    const a = st.indexOf('<sheetData'); const aEnd = st.indexOf('>', a) + 1; const b = st.indexOf('</sheetData>');
+    if (a < 0 || b < 0) throw new LedgerError('format', 'シートの形が読めません');
+    const inner = st.slice(aEnd, b);
+    const spans = [...inner.matchAll(/<row\b[^>]*?(?:\/>|>[\s\S]*?<\/row>)/g)].map((m) => ({ r: Number((m[0].match(/^<row\b[^>]*?\br="(\d+)"/) || [])[1]), start: m.index, end: m.index + m[0].length, text: m[0] }));
+    if (spans.some((x) => !x.r)) throw new LedgerError('format', '行の番号がない台帳には書き込めません');
+    const keepEnd = spans.filter((x) => x.r <= L.lastDataR).reduce((e, x) => Math.max(e, x.end), 0);
+    const after = spans.filter((x) => x.r > lastR).map((x) => x.text).join('');
+    s2 = st.slice(0, aEnd) + inner.slice(0, keepEnd) + rowXml + after + st.slice(b);
+  }
+  // 範囲(dimension)
+  s2 = s2.replace(/(<dimension\b[^>]*\bref=")([^"]*)(")/, (all, p, ref, q) => {
+    const [a1, b1] = ref.split(':'); const end = b1 || a1;
+    const endCol = Math.max(colIndex(end), ...L.colOf.values());
+    const endRow = Math.max(Number((end.match(/\d+$/) || [0])[0]), lastR);
+    return `${p}${b1 ? a1 : 'A1'}:${colName(endCol)}${endRow}${q}`;
+  });
+  // フィルターの範囲
+  const growRef = (ref) => { const m = ref.match(/^(\$?[A-Z]+\$?)(\d+):(\$?[A-Z]+\$?)(\d+)$/); if (!m || Number(m[2]) !== L.headerR || Number(m[4]) >= lastR) return ref; return `${m[1]}${m[2]}:${m[3]}${lastR}`; };
+  s2 = s2.replace(/(<autoFilter\b[^>]*\bref=")([^"]*)(")/, (all, p, ref, q) => p + growRef(ref) + q);
+  // リンク
+  if (links.length) {
+    if (!/\bxmlns:r="/.test(s2.slice(0, s2.indexOf('>', s2.indexOf('<worksheet')) + 1))) s2 = s2.replace(/<worksheet\b/, `<worksheet xmlns:r="${NS_REL}"`);
+    const rel = L.relsText ? parseRels(L.relsText) : new Map();
+    let k = 1; const ids = links.map(() => { while (rel.has(`rIdL${k}`)) k++; const id = `rIdL${k}`; rel.set(id, {}); return id; });
+    const hl = links.map((x, i) => `<hyperlink ref="${x.ref}" r:id="${ids[i]}"/>`).join('');
+    if (/<\/hyperlinks>/.test(s2)) s2 = s2.replace(/<\/hyperlinks>/, `${hl}</hyperlinks>`);
+    else {
+      let at = -1;
+      for (const tag of HYPERLINKS_BEFORE) { const i = s2.search(new RegExp(`<${tag}[\\s/>]`)); if (i >= 0 && (at < 0 || i < at)) at = i; }
+      if (at < 0) at = s2.lastIndexOf('</worksheet>');
+      s2 = s2.slice(0, at) + `<hyperlinks>${hl}</hyperlinks>` + s2.slice(at);
+    }
+    const relXml = links.map((x, i) => `<Relationship Id="${ids[i]}" Type="${REL_HYPERLINK}" Target="${xmlEsc(x.target)}" TargetMode="External"/>`).join('');
+    edits.rels = L.relsText ? L.relsText.replace(/<\/Relationships>/, `${relXml}</Relationships>`) : `${XML_HEAD}<Relationships xmlns="${NS_PKG}">${relXml}</Relationships>`;
+  }
+  edits.sheet = s2;
+  // テーブル(Excel の「テーブルとして書式設定」)の範囲
+  const tables = new Map();
+  if (L.relsText) for (const r of parseRels(L.relsText).values()) {
+    if (!r.type.endsWith('/table')) continue;
+    const p = resolvePart(L.sheetPath.replace(/[^/]+$/, ''), r.target); const t = await L.z.text(p); if (!t) continue;
+    const t2 = t.replace(/(<table\b[^>]*\bref=")([^"]*)(")/, (all, a, ref, c) => a + growRef(ref) + c).replace(/(<autoFilter\b[^>]*\bref=")([^"]*)(")/, (all, a, ref, c) => a + growRef(ref) + c);
+    if (t2 !== t) tables.set(p, t2);
+  }
+  // ブックの「フィルターの範囲」の名前
+  let wb2 = L.wbText.replace(/(<definedName\b[^>]*name="_xlnm\._FilterDatabase"[^>]*>)([^<]*)(<\/definedName>)/g, (all, a, body, c) => {
+    const ls = (a.match(/localSheetId="(\d+)"/) || [])[1];
+    if (ls !== undefined && Number(ls) !== L.sheetIdx) return all;
+    return a + body.replace(/(\$?[A-Z]+\$?)(\d+):(\$?[A-Z]+\$?)(\d+)$/, (m, c1, r1, c2, r2) => (Number(r1) === L.headerR && Number(r2) < lastR ? `${c1}${r1}:${c2}${lastR}` : m)) + c;
+  });
+
+  // ZIP を組み直す(変えていない部品は圧縮されたまま写す)
+  const changed = new Map([[L.sheetPath, edits.sheet]]);
+  if (edits.rels) changed.set(L.relsPath, edits.rels);
+  if (edits.styles) changed.set(L.stylesPath, edits.styles);
+  if (wb2 !== L.wbText) changed.set('xl/workbook.xml', wb2);
+  for (const [p, t] of tables) changed.set(p, t);
+  const list = [];
+  for (const e of L.z.list) list.push(changed.has(e.name) ? await zipEntry(e.name, changed.get(e.name)) : e);
+  for (const [p, t] of changed) if (!L.z.has(p)) list.push(await zipEntry(p, t));
+  return zipBuild(list);
+}
+
+// ---- 書いた後の突き合わせ:前からの値はすべて同じ、足した行がある ----
+function ledgerCellMap(L) {
+  const m = new Map();
+  for (const row of L.rows) for (const [ci, c] of row.cells) if ((c.v !== null && c.v !== '') || c.f) m.set(`${row.r}:${ci}`, JSON.stringify([c.v, c.s, c.f]));
+  return m;
+}
+function verifyLedger(before, after, rows) {
+  const a = ledgerCellMap(before); const b = ledgerCellMap(after);
+  for (const [k, v] of a) if (b.get(k) !== v) return `前からあったセル ${k} が変わっています`;
+  if (after.dataRows.length !== before.dataRows.length + rows.length) return `行の数が合いません(前 ${before.dataRows.length} 行+${rows.length} 行 → 後 ${after.dataRows.length} 行)`;
+  for (const d of rows) {
+    const ok = (d.folder && after.colOf.has('folder')) ? after.folders.has(normFolder(d.folder)) : after.triples.has(tripleOf(d.date, d.horse, d.farm));
+    if (!ok) return `足したはずの行(${d.date} ${d.horse})が見つかりません`;
+  }
+  return '';
+}
+
+// ---- 手術記録フォルダの中の台帳を読み書きする ----
+async function writeBytes(dir, name, bytes) { const fh = await dir.getFileHandle(name, { create: true }); const w = await fh.createWritable(); await w.write(bytes); await w.close(); }
+async function readLedgerBytes() { const f = await tryFile(S.root, LEDGER_NAME); return f ? new Uint8Array(await f.arrayBuffer()) : null; }
+// Excel で台帳を開いていると、同じフォルダに「~$手術記録台帳.xlsx」という印のファイルができる
+async function ledgerLocked() {
+  for (const n of [`~$${LEDGER_NAME}`, `~$${LEDGER_NAME.slice(2)}`]) if (await tryFile(S.root, n)) return true;
+  return false;
+}
+const inLedger = (L, d) => !!L && ((d.folder && L.folders.has(normFolder(d.folder))) || (d.date && d.horse && L.triples.has(tripleOf(d.date, d.horse, d.farm))));
+function ledgerRowOf(c) {
+  const info = S.rec.cases[c.key] || {}; const det = info.detail || {};
+  const row = { date: c.date ? compactToISO(c.date) : '', kubun: info.kubun || '', farm: det.farm || c.farm, horse: det.horse || c.horse, proc: det.proc || c.proc, folder: `${c.fy}\\${c.name}` };
+  for (const k of DETAIL_KEYS) if (det[k]) row[k] = det[k];
+  return row;
+}
+async function backupName(dir) {
+  const base = `手術記録台帳_${stampOf(new Date())}`;
+  for (let n = 1; n < 100; n++) { const cand = n === 1 ? `${base}.xlsx` : `${base}-${n}.xlsx`; if (!(await tryFile(dir, cand))) return cand; }
+  throw new Error('控えの名前を決められません');
+}
+// rows を台帳に足す。すでに台帳にある症例は足さない。戻り値 { added }
+async function writeLedger(rows) {
+  if (!rows.length) return { added: 0 };
+  if (await ledgerLocked()) throw new LedgerError('locked', 'Excel で開かれています');
+  const old = await readLedgerBytes();
+  const base = await parseLedger(old || await createLedgerBytes());
+  const todo = rows.filter((d) => !inLedger(base, d));
+  if (!todo.length) return { added: 0 };
+  const bytes = await appendLedgerRows(base, todo, old ? undefined : NEW_LEDGER_STYLES);
+  const check = verifyLedger(base, await parseLedger(bytes), todo);
+  if (check) throw new LedgerError('verify', `書く前の確認で食い違いが出ました(${check})`);
+  let bd = null;
+  if (old) { bd = await S.root.getDirectoryHandle(LEDGER_BACKUP_DIR, { create: true }); await writeBytes(bd, await backupName(bd), old); }
+  await writeBytes(S.root, LEDGER_NAME, bytes);
+  // 書いたファイルを読み直して、もう一度突き合わせる。合わなければ書く前に戻す
+  let problem = '';
+  try { problem = verifyLedger(base, await parseLedger(await readLedgerBytes()), todo); } catch (e) { problem = e.message; }
+  if (TEST_FLAGS.failAfterWrite) { TEST_FLAGS.failAfterWrite = false; problem = 'テストで起こした食い違い'; }
+  if (problem) {
+    if (old) await writeBytes(S.root, LEDGER_NAME, old); else await S.root.removeEntry(LEDGER_NAME);
+    throw new LedgerError('verify', `書いた後の確認で食い違いが出たので、書く前の状態に戻しました(${problem})`);
+  }
+  if (bd) { try { await pruneBackups(bd); } catch (_) { /* 控えの整理に失敗しても、書き込みは終わっている */ } }
+  return { added: todo.length, created: !old };
+}
+// 控えは名前に日時が入っている。新しい30個と、各月の最初の1つを残す(このツールが作った控えだけを対象にする)
+async function pruneBackups(dir) {
+  const names = [];
+  for await (const [n, h] of dir.entries()) if (h.kind === 'file' && BACKUP_RE.test(n)) names.push(n);
+  names.sort().reverse();
+  const keep = new Set(names.slice(0, BACKUP_KEEP_RECENT));
+  const firstOfMonth = new Map();
+  for (const n of [...names].reverse()) { const ym = n.match(BACKUP_RE)[1].slice(0, 6); if (!firstOfMonth.has(ym)) firstOfMonth.set(ym, n); }
+  for (const n of firstOfMonth.values()) keep.add(n);
+  for (const n of names) if (!keep.has(n)) await dir.removeEntry(n);
+}
+async function refreshLedger() {
+  S.ledger = { exists: false, L: null, error: '' };
+  try {
+    const bytes = await readLedgerBytes();
+    if (bytes) {
+      S.ledger.exists = true; S.ledger.L = await parseLedger(bytes);
+      if (!S.ledger.L.headerR) S.ledger.error = ledgerErrText(new LedgerError('header', ''));
+    }
+  } catch (e) { S.ledger.error = ledgerErrText(e); }
+  fillDatalists();
+}
+function ledgerErrText(e) {
+  switch (e && e.kind) {
+    case 'locked': return '台帳(手術記録台帳.xlsx)が Excel で開かれているので、台帳にはまだ書いていません。Excel で台帳を閉じてから、ホームの「台帳をそろえる」を押してください。\n(Excel を閉じてもこの表示が続くときは、Excel で台帳を一度開いて、閉じ直してください)';
+    case 'broken': return `台帳(手術記録台帳.xlsx)を読めないので、台帳には書いていません(${e.message})。Excel で開けるか確かめてください。開けないときは「${LEDGER_BACKUP_DIR}」フォルダのいちばん新しいものを、手術記録フォルダに「${LEDGER_NAME}」という名前で置き直してください。`;
+    case 'header': return '台帳の見出し(上から10行の中の「年月日」と「名号」)が見つからないので、台帳には書いていません。見出しを元に戻してから「台帳をそろえる」を押してください。';
+    case 'format': return `この台帳には書き込めません(${e.message})。この文を Claude に伝えてください。`;
+    case 'verify': return `${e.message}。台帳は書く前のままです。この文を Claude に伝えてください。`;
+    default: return '台帳に書けませんでした:' + errText(e);
+  }
+}
+const pendingCases = () => (S.ledger.error && S.ledger.exists ? [] : S.cases.filter((c) => c.date && !inLedger(S.ledger.L, ledgerRowOf(c))));
+function renderLedgerBox() {
+  const box = $('ledgerBox'); const n = S.cases.length ? pendingCases().length : 0;
+  const btn = n ? ` <button id="btnGoLedger" class="link">台帳をそろえる(${n} 件)</button>` : '';
+  if (S.ledger.error) box.innerHTML = `<p class="errtxt">${esc(S.ledger.error)}</p>`;
+  else if (!S.ledger.exists) box.innerHTML = `<p>台帳(${esc(LEDGER_NAME)})はまだありません。症例を作ると自動で作ります。${btn}</p>`;
+  else box.innerHTML = `<p>台帳:${esc(LEDGER_NAME)}(症例 ${S.ledger.L.dataRows.length} 行)。${n ? `台帳に入っていない症例が ${n} 件あります。` : 'すべての症例が台帳に入っています。'}${btn}</p>`;
+}
+// ---- 「台帳をそろえる」画面 ----
+function openLedger() {
+  S.pending = pendingCases().map((c) => ({ c, checked: true }));
+  renderLedgerList(); $('ledgerResult').textContent = ''; show('vLedger');
+  say(S.pending.length ? `台帳に入っていない症例が ${S.pending.length} 件あります。` : 'すべての症例が台帳に入っています。', S.pending.length ? 'info' : 'ok');
+}
+function renderLedgerList() {
+  const p = S.pending;
+  $('ledgerList').innerHTML = p.length ? '<table><thead><tr><th></th><th>日付</th><th>区分</th><th>牧場名</th><th>名号</th><th>手術・検査名</th><th>詳しい内容</th></tr></thead><tbody>'
+    + p.map((x, i) => { const r = ledgerRowOf(x.c); const nd = DETAIL_KEYS.filter((k) => r[k]).length;
+      return `<tr><td><input type="checkbox" class="lChk" data-i="${i}"${x.checked ? ' checked' : ''}></td><td>${esc(r.date)}</td><td>${esc(r.kubun || '-')}</td><td>${esc(r.farm)}</td><td>${esc(r.horse)}</td><td>${esc(r.proc)}</td><td>${nd ? `${nd} 項目` : 'なし'}</td></tr>`; }).join('')
+    + '</tbody></table>' : '';
+  $('btnLedgerWrite').hidden = !p.length;
+}
+async function doLedgerWrite() {
+  const rows = S.pending.filter((x) => x.checked).map((x) => ledgerRowOf(x.c));
+  if (!rows.length) return say('台帳に書く症例にチェックを入れてください。', 'err');
+  $('btnLedgerWrite').disabled = true;
+  try {
+    const r = await writeLedger(rows);
+    await refreshLedger(); renderHome();
+    S.pending = pendingCases().map((c) => ({ c, checked: true })); renderLedgerList();
+    const skipped = rows.length > r.added ? `(${rows.length - r.added} 件はすでに台帳にありました)` : '';
+    say(r.created ? `台帳(${LEDGER_NAME})を作って、${r.added} 行書きました${skipped}。`
+      : `台帳に ${r.added} 行足しました${skipped}。前からある行は変えていません。書く前の台帳は「${LEDGER_BACKUP_DIR}」に残しています。`, 'ok');
+  } catch (e) {
+    await refreshLedger().catch(() => {});
+    say(ledgerErrText(e), 'err');
+  } finally { $('btnLedgerWrite').disabled = false; }
+}
+
 // ===================== 画面の動き =====================
 function guard(fn) {
   return async (...a) => {
@@ -727,6 +1316,10 @@ for (const id of ['nDate', 'nFarm', 'nHorse', 'nProc']) $(id).addEventListener('
 $('btnPickSource').addEventListener('click', guard(pickSource));
 $('sourceInput').addEventListener('change', (ev) => { if (ev.target.files.length) loadFromInput(ev.target.files); });
 $('btnUnskip').addEventListener('click', guard(unskip));
+$('ledgerBox').addEventListener('click', (ev) => { if (ev.target.id === 'btnGoLedger') openLedger(); });
+$('btnLedgerWrite').addEventListener('click', guard(doLedgerWrite));
+$('btnLedgerBack').addEventListener('click', () => { renderHome(); show('vHome'); say(''); });
+$('ledgerList').addEventListener('change', (ev) => { const t = ev.target; if (t.classList.contains('lChk')) S.pending[Number(t.dataset.i)].checked = t.checked; });
 $('btnCopy').addEventListener('click', guard(doCopy));
 $('groups').addEventListener('change', (ev) => {
   const t = ev.target; const g = S.groups[Number(t.dataset.i)]; if (!g) return;
@@ -755,6 +1348,7 @@ window.TEST_HOOKS = {
   remember: (h) => idbSet('root', h),
   loadSource: (h) => loadFromHandle(h),
   state: S, fyOf, cleanPart, caseFolderName, sigOf, dateOf,
+  ledger: { parseLedger, createLedgerBytes, appendLedgerRows, writeLedger, verifyLedger, zipRead, ledgerRowOf, refreshLedger, isoToSerial, NAME: LEDGER_NAME, flags: TEST_FLAGS },
 };
 start().catch((e) => say('起動できませんでした:' + errText(e), 'err'));
 </script>
