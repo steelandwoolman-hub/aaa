@@ -165,6 +165,14 @@ function fingerprint(dir) {
   const gp = await page.evaluate(() => { const k = { farm: new Set(), horse: new Set(), proc: new Set() }; const g = TEST_HOOKS.migrate.guessParts;
     return [g('社台_サクラ_関節鏡', k), g('サクラ_社台牧場_関節鏡', k), g('サクラ_関節鏡_社台', k), g('社台_サクラ2024_右前_OCD', k)].map((x) => [x.farm, x.horse, x.proc, x.reasons.length]); });
   check('M3-5c 名前の分け方:決まりの並び/牧場名が2番目/並びが違って分からない/生年つき・手術名が2語', JSON.stringify(gp) === JSON.stringify([['社台', 'サクラ', '関節鏡', 0], ['社台牧場', 'サクラ', '関節鏡', 0], ['', 'サクラ', '関節鏡', 1], ['社台', 'サクラの2024', '右前 OCD', 0]]), gp);
+  const gp2 = await page.evaluate(() => { const k = { farm: new Set(), horse: new Set(), proc: new Set() }; const g = TEST_HOOKS.migrate.guessParts;
+    return [g('サクラ 2024腫瘍切除', k), g('ハヤテ24X線検査', k), g('ユメ関節鏡', k), g('メラノーマ切除', k)].map((x) => [x.horse, x.proc, x.reasons.length]); });
+  check('M3-5d 区切りのない所:生年と手術名を分ける/カタカナと漢字の境目で分ける(要確認)/分けられないものは要確認', JSON.stringify(gp2) === JSON.stringify([['サクラの2024', '腫瘍切除', 0], ['ハヤテの2024', 'X線検査', 0], ['ユメ', '関節鏡', 1], ['', 'メラノーマ切除', 1]]), gp2);
+  const kb = await page.evaluate(() => ['上気道内視鏡', '腹腔鏡', '創傷縫合', '喉頭形成', '喉頭エコー検査', '骨折', 'X線検査', '関節鏡', '跛行検査 術後', '術後感染 洗浄', '術前検査'].map(TEST_HOOKS.migrate.kubunOf));
+  check('M3-5e 区分の見立て(内視鏡の検査・処置。「術後」「術前」では手術にしない)', JSON.stringify(kb) === JSON.stringify(['検査', '手術', '処置', '手術', '検査', '手術', '検査', '手術', '検査', '処置', '検査']), kb);
+  check('M3-5f 牧場名がない行は知らせる(要確認にはしない)', (await whyOf('20260502_モモ_腹腔鏡')).includes('牧場名がありません') && await statusOf('20260502_モモ_腹腔鏡') === 'OK', await whyOf('20260502_モモ_腹腔鏡'));
+  const kw = await whyOf('カルテ1234_タロウ');
+  check('M3-5g 同じ意味の知らせは1つだけ(見つかりません+入れてください を並べない)', kw.includes('手術・検査名を入れてください') && !kw.includes('手術・検査名が見つかりません'), kw);
   const karte = byOld(L, 'カルテ1234_タロウ');
   check('M3-6 日付のない名前:中のファイルの日付・要確認', karte.iso === '2026-08-09' && karte.need && karte.reasons.some((r) => r.includes('中のファイルの日付')) && await statusOf('カルテ1234_タロウ') === '要確認', karte);
   check('M3-7 症例でないフォルダは要確認', await statusOf('書類テンプレート') === '要確認');
@@ -187,7 +195,10 @@ function fingerprint(dir) {
   const part = devs.find((d) => d.ex.includes('書き出しの付属ファイル'));
   check('M4-3 html・DICOMDIR は自分の行を持たず「付属ファイル」に(書き出しといっしょに入れる説明)', part && part.ex.includes('DICOMDIR') && part.ex.includes('index.html') && part.ex.includes('いっしょに入れます')
     && !devs.some((d) => d.ex === 'index.html' || d.ex === 'DICOMDIR'), devs);
-  check('M4-4 まだ決まっていない形は黄色(5 種類)', devs.filter((d) => d.need).length === 5 && (await counts()).includes('機器が決まっていないファイルの形が 5 種類'), devs);
+  check('M4-4 まだ決まっていない形は黄色(4 種類)', devs.filter((d) => d.need).length === 4 && (await counts()).includes('機器が決まっていないファイルの形が 4 種類'), devs);
+  const txt = await page.textContent('#migDevs tr[data-sig="[語].txt"]');
+  check('M4-4b 書類の形は最初から「書類」(ファイル名から選んだと書く)', (await page.inputValue('#migDevs tr[data-sig="[語].txt"] select')) === '書類' && txt.includes('ファイル名から選びました'), txt);
+  check('M4-4c 「はじめは〇件だけ」はコピーのボタンといっしょに画面の下についてくる', await page.evaluate(() => document.getElementById('migCopyBar').contains(document.getElementById('migLimit'))));
   await H.clickAndWait(page, '#btnMigCopy');
   check('M4-5 機器が決まるまではコピーしない', (await H.msg(page)).includes('機器が決まっていないファイルの形があります') && await msgClass() === 'err', await H.msg(page));
   let fyTree = await page.evaluate((p) => window.__tree(p), FY);
@@ -197,7 +208,13 @@ function fingerprint(dir) {
 
   // ---- 5. 要確認を直す ----
   const k = await tr('カルテ1234_タロウ');
-  await page.fill(`${k} input[data-k="horse"]`, 'タロウ'); await page.fill(`${k} input[data-k="proc"]`, '喉頭形成');
+  await page.fill(`${k} input[data-k="horse"]`, 'タロウ');
+  const kubunNow = () => page.$eval(`${k} select.mKubun`, (e) => e.value);
+  await page.fill(`${k} input[data-k="proc"]`, '上気道内視鏡'); const kb1 = await kubunNow();
+  await page.fill(`${k} input[data-k="proc"]`, '喉頭形成'); const kb2 = await kubunNow();
+  await page.selectOption(`${k} select.mKubun`, '処置'); await page.fill(`${k} input[data-k="proc"]`, '喉頭形成術'); const kb3 = await kubunNow();
+  await page.selectOption(`${k} select.mKubun`, '手術'); await page.fill(`${k} input[data-k="proc"]`, '喉頭形成');
+  check('M5-1a 手術名を入れると区分も合わせる/自分で選んだ区分はそのまま', kb1 === '検査' && kb2 === '手術' && kb3 === '処置', [kb1, kb2, kb3]);
   check('M5-1 名号と手術名を入れると OK に', await statusOf('カルテ1234_タロウ') === 'OK' && (await page.textContent(`${k} td.nn`)).includes('2026年度\\20260809_牧場不明_タロウ_喉頭形成'), await page.textContent(`${k} td.nn`));
   await page.check(`${await tr('書類テンプレート')} .mSkip`);
   check('M5-2 症例でないものは「移さない」', await statusOf('書類テンプレート') === '移さない');

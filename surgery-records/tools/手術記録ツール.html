@@ -84,7 +84,8 @@
   table.migdev { font-size: .9rem; }
   table.migdev tr.need { background: #fff8c5; }
   .filters label { margin-right: 12px; }
-  #migCopyBar { position: sticky; bottom: 0; background: #fff; border-top: 1px solid var(--line); padding: 12px 0; }
+  #migCopyBar { position: sticky; bottom: 0; background: #fff; border-top: 1px solid var(--line); padding: 12px 0; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  #migCopyBar .lim input { width: 5em; font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; }
   #mapBox { border: 1px solid var(--line); border-radius: 10px; padding: 4px 14px; margin: 12px 0; }
   #mapBox summary { cursor: pointer; font-weight: bold; }
   .tree, .tree ul { list-style: none; margin: 0; padding: 0; }
@@ -228,11 +229,12 @@
       <p class="filters">表示:<label><input type="radio" name="migFilter" value="all" checked> すべて</label><label><input type="radio" name="migFilter" value="need"> 要確認だけ</label><label><input type="radio" name="migFilter" value="done"> コピー済み</label></p>
       <div id="migTable" class="scrollx"></div>
       <h3>2. 機器を確かめる</h3>
-      <p><small>ファイル名の形ごとに機器を選びます。症例フォルダの中を、機器ごとのフォルダ(X線・エコー など)に分けて入れます。書き出しの中のフォルダの並びは崩しません(書き出しのフォルダの中で、ほとんど(4分の3以上)が別の機器のファイルなら、そのファイルもその機器に入れます)。USB から取り込んだときに覚えた形は、最初から選ばれています。</small></p>
+      <p><small>ファイル名の形ごとに機器を選びます。症例フォルダの中を、機器ごとのフォルダ(X線・エコー など)に分けて入れます。書き出しの中のフォルダの並びは崩しません(書き出しのフォルダの中で、ほとんど(4分の3以上)が別の機器のファイルなら、そのファイルもその機器に入れます)。USB から取り込んだときに覚えた形は、最初から選ばれています。スマホの写真(IMG_… など)や書類(pdf・Word など)も、ファイル名から選んであります(「ファイル名から選びました」の行)。違っていれば変えてください。</small></p>
       <div id="migDevs" class="scrollx"></div>
       <h3>3. コピーする</h3>
-      <p><label>はじめは <input type="number" id="migLimit" min="1" step="1" style="width:5em"> 件だけコピーする</label> <small>(空欄なら、確かめた症例を全部。最初は数件で試し、エクスプローラーと台帳で確かめてから残りをコピーすると安心です)</small></p>
+      <p><small>最初は「はじめは 3 件だけ」にして試し、エクスプローラーと台帳で確かめてから、欄を空にして残りをコピーすると安心です(空欄なら、確かめた症例を全部コピーします)。</small></p>
       <div id="migCopyBar">
+        <label class="lim">はじめは <input type="number" id="migLimit" min="1" step="1"> 件だけ</label>
         <button id="btnMigCopy" class="primary big">確かめた症例をコピーする</button>
         <span id="migProgress" hidden><progress id="migBar" max="1" value="0"></progress> <span id="migText"></span></span>
       </div>
@@ -1424,7 +1426,9 @@ const NAME_DELIM_RE = /[\s_\-－―‐・、,，()（）\[\]［］【】「」]+
 const FARM_SUFFIX_RE = /(牧場|ファーム|スタッド|ステーブル|農場|ランチ|ホースパーク|トレセン|トレーニングセンター|育成場)$/;
 const PROC_RE = /(鏡|去勢|骨折|整復|固定|開腹|疝痛|OCD|摘出|切除|除去|喉|鼻|歯|ヘルニア|腫瘍|腫瘤|メラノーマ|サルコイド|生検|縫合|創|洗浄|膿|切開|腱|靭帯|神経|蹄|X線|レントゲン|エコー|超音波|CT|MRI|検査|精査|手術|術|オペ|処置|帝王|子宮|卵巣|精巣|尿道|膀胱|結石|気管|形成|披裂|関節|骨|炎)/i;
 const SIDE_RE = /^(右|左|両)(前|後)?(肢)?$/;
-const EXAM_RE = /(検査|精査|エコー|超音波|X線|レントゲン|CT|MRI|生検)/i;
+const EXAM_RE = /(検査|精査|エコー|超音波|X線|レントゲン|CT|MRI|生検|内視鏡)/i;
+const SURG_RE = /(手術|術|切除|摘出|整復|固定|形成|開腹|ヘルニア|腹腔鏡|関節鏡|去勢)/;
+const CARE_RE = /(処置|縫合|洗浄|抜糸|包帯|ギプス|キャスト|排膿)/;
 const MIG_LEDGER_KEYS = ['tanto', 'age', 'ageUnit', 'sex', 'weight', 'species', 'disease', 'surgeon', 'anesthetist', 'anesthesia', 'before', 'after', 'reflection'];
 
 // 名前を比べるための形:全角半角・ひらがなカタカナ・空白や区切りの違いを無視
@@ -1452,8 +1456,17 @@ function birthYear(t) {
   return '';
 }
 // 名前の残りを、牧場名・名号・手術名に分ける。reasons は要確認にする理由、notes は知らせるだけのこと
+const recentYear = (t) => { const y = birthYear(t); return y && Number(y) >= new Date().getFullYear() - 5 ? y : ''; };
+// 区切りのない所で、生年の数字と後ろの言葉を分ける(「2024腫瘍切除」→「2024」「腫瘍切除」、「ハヤテ24X線検査」→「ハヤテ24」「X線検査」)
+function splitTok(t) {
+  let m = t.match(/^(\d{4}|\d{2})(\D.*)$/);
+  if (m && recentYear(m[1])) return [m[1], ...splitTok(m[2])];
+  m = t.match(/^(.*\D)(\d{4}|\d{2})(\D.*)$/);
+  if (m && recentYear(m[2])) return [m[1] + m[2], ...splitTok(m[3])];
+  return [t];
+}
 function guessParts(rest, known) {
-  const toks = rest.split(NAME_DELIM_RE).map((t) => t.trim()).filter(Boolean);
+  const toks = rest.split(NAME_DELIM_RE).map((t) => t.trim()).filter(Boolean).flatMap(splitTok);
   const isFarm = (t) => known.farm.has(normName(t)) || FARM_SUFFIX_RE.test(t);
   const isHorse = (t) => known.horse.has(normName(t));
   const isProc = (t) => known.proc.has(normName(t)) || SIDE_RE.test(t) || (PROC_RE.test(t) && !/^\d+$/.test(t));
@@ -1481,6 +1494,11 @@ function guessParts(rest, known) {
   }
   const years = others.filter((t) => birthYear(t)); const names = others.filter((t) => !birthYear(t));
   let horse = names[0] || '';
+  if (!horse) {   // 区切りがない(「ユメ関節鏡」):カタカナの名号と漢字の手術名の境目で分ける
+    const i = proc.findIndex((p) => /^[ァ-ヶー]{2,}[一-龠々]/.test(p));
+    const m = i >= 0 && proc[i].match(/^([ァ-ヶー]{2,}?)(?=[一-龠々])(.+)$/);
+    if (m && !isProc(m[1])) { horse = m[1]; proc[i] = m[2]; reasons.push('区切りがないので、名号と手術名をカタカナと漢字の境目で分けました'); }
+  }
   if (names.length > 1) reasons.push('名号がどれか決めきれません');
   if (horse) horse = withYear(horse, years.length === 1 ? years[0] : '');
   if (!horse) reasons.push('名号が見つかりません');
@@ -1488,7 +1506,10 @@ function guessParts(rest, known) {
   return { farm, horse, proc: proc.join(' '), reasons, notes };
 }
 const migName = (x) => caseFolderName(x.iso, x.farm || MIG_UNKNOWN_FARM, x.horse, x.proc);
-const migKubunOf = (proc) => (EXAM_RE.test(proc) && !/手術|術|切除|摘出|整復|固定/.test(proc) ? '検査' : '手術');
+function migKubunOf(proc) {   // 迷えば手術(表で直せる)。「術後」「術前」は手術そのものではないので外して見る
+  const p = String(proc || '').replace(/術[前後]/g, '');
+  return SURG_RE.test(p) ? '手術' : EXAM_RE.test(p) ? '検査' : CARE_RE.test(p) ? '処置' : '手術';
+}
 // 書き出しの付属(ビューアーの html・DICOMDIR など拡張子のないもの)。機器のファイルと離すと書き出しを開けなくなる
 const PART_EXT = new Set(['', 'html', 'htm', 'xml', 'xsl', 'js', 'css', 'exe', 'dll', 'inf', 'ini', 'ico', 'bat', 'cmd']);
 const MIG_KEEP_SHARE = 0.75;                  // 書き出しのフォルダの中で、この割合以上が別の機器なら、そのフォルダの機器に合わせる
@@ -1638,6 +1659,13 @@ function matchExisting(x) {
   x.reasons.push(`手術記録にすでにある症例「${c.name}」に足します(同じ名前のファイルは中身を比べ、上書きしません)`);
 }
 // ---- 機器:ファイル名の形ごと ----
+// 機器の書き出しではない形(スマホ・カメラの写真、書類)は、最初から選んでおく(変えられる)
+const PHONE_RE = /^(IMG|DSC|DSCN|DSCF|PXL|MVIMG|VID|LINE|Screenshot|スクリーンショット|写真|image|Photo)/i;
+function suggestDev(v) {
+  if (v.kind === 'doc') return '書類';
+  if (v.kind === 'media' && (PHONE_RE.test(v.ex) || ['heic', 'heif', 'mov'].includes(extOf(v.ex)))) return '写真・動画';
+  return '';
+}
 function buildSigs() {
   const m = new Map();
   for (const x of S.mig.list) for (const f of x.files) {
@@ -1648,6 +1676,7 @@ function buildSigs() {
   for (const v of m.values()) {
     v.own = v.kind !== 'part' && (v.n >= MIG_SIG_MIN || !!S.rec.devices[v.sig] || v.sig in S.mig.devSel);
     if (v.own && !(v.sig in S.mig.devSel) && S.rec.devices[v.sig]) S.mig.devSel[v.sig] = S.rec.devices[v.sig];
+    else if (v.own && !(v.sig in S.mig.devSel) && suggestDev(v)) { S.mig.devSel[v.sig] = suggestDev(v); v.suggested = true; }
   }
   S.mig.sigs = m; S.mig.votes = null;
 }
@@ -1714,7 +1743,7 @@ function saveMigSoon() { clearTimeout(migSaveTimer); migSaveTimer = setTimeout((
 async function saveMig() {
   clearTimeout(migSaveTimer);
   const rows = {};
-  for (const x of S.mig.list) rows[x.old] = { iso: x.iso, kubun: x.kubun, farm: x.farm, horse: x.horse, proc: x.proc, reasons: x.reasons, notes: x.notes, ledgerR: x.ledgerR, mergeOk: !!x.mergeOk, skip: x.skip, done: x.done, need: x.need, newKey: x.newKey, result: x.result };
+  for (const x of S.mig.list) rows[x.old] = { iso: x.iso, kubun: x.kubun, farm: x.farm, horse: x.horse, proc: x.proc, reasons: x.reasons, notes: x.notes, ledgerR: x.ledgerR, mergeOk: !!x.mergeOk, kubunSet: !!x.kubunSet, skip: x.skip, done: x.done, need: x.need, newKey: x.newKey, result: x.result };
   const all = await readJson(S.recDir, REC_MIGRATE, {});
   const sources = all.sources && typeof all.sources === 'object' ? all.sources : {};
   sources[S.mig.source] = { rows, devSel: S.mig.devSel, bucketSel: S.mig.bucketSel, restDone: S.mig.restDone, saved: new Date().toISOString() };
@@ -1769,8 +1798,11 @@ function refreshMig() {
     const x = M.list[Number(tr.dataset.i)]; const st = migStatus(x);
     tr.className = st;
     tr.querySelector('.st').textContent = STATUS_LABEL[st];
-    const why = [...(x.done ? [] : x.need ? x.reasons : []), ...(x.done || x.skip ? [] : migIssues(x))];
-    const notes = x.done || x.skip ? [] : x.notes || [];
+    const iss = x.done || x.skip ? [] : migIssues(x);
+    // 「名号が見つかりません」と「名号を入れてください」のように同じことは1つだけ見せる
+    const rs = x.done || !x.need ? [] : x.reasons.filter((r) => { const m = r.match(/^(.+)が見つかりません$/); return !(m && iss.includes(`${m[1]}を入れてください`)); });
+    const why = [...rs, ...iss];
+    const notes = x.done || x.skip ? [] : [...(x.notes || []), ...(x.farm ? [] : ['牧場名がありません(分かれば入れてください。空欄なら「牧場不明」)'])];
     const wr = tr.nextElementSibling;   // 理由は次の行に、横いっぱいに出す
     wr.className = `whyrow ${st}`; wr.hidden = !why.length && !notes.length;
     wr.querySelector('.why').innerHTML = esc(why.join(' / ')) + (notes.length ? `<span class="note">${why.length ? ' / ' : ''}${esc(notes.join(' / '))}</span>` : '');
@@ -1799,7 +1831,7 @@ function renderMigDevs() {
   const buckets = {}; for (const v of M.sigs.values()) if (!v.own) { const b = buckets[v.kind] || (buckets[v.kind] = { n: 0, ex: [] }); b.n += v.n; if (b.ex.length < 3) b.ex.push(v.ex); }
   const sel = (cur, attr) => `<select class="dSel" ${attr}><option value="">— 選んでください —</option>${MIG_DEVICES.map((d) => `<option${cur === d ? ' selected' : ''}>${esc(d)}</option>`).join('')}</select>`;
   $('migDevs').innerHTML = '<table class="migdev"><thead><tr><th>ファイル名の例</th><th>数</th><th>入っている場所の例</th><th>機器</th></tr></thead><tbody>'
-    + own.map((v) => `<tr data-sig="${esc(v.sig)}"><td>${esc(v.ex)}</td><td>${v.n}</td><td><small>${esc(v.where || '(症例フォルダの直下)')}</small></td><td>${sel(M.devSel[v.sig] || '', `data-sig="${esc(v.sig)}"`)}</td></tr>`).join('')
+    + own.map((v) => `<tr data-sig="${esc(v.sig)}"><td>${esc(v.ex)}</td><td>${v.n}</td><td><small>${esc(v.where || '(症例フォルダの直下)')}</small></td><td>${sel(M.devSel[v.sig] || '', `data-sig="${esc(v.sig)}"`)}${v.suggested ? '<br><small>ファイル名から選びました</small>' : ''}</td></tr>`).join('')
     + Object.entries(buckets).map(([k, b]) => `<tr data-bucket="${k}"><td>${esc(BUCKETS[k].label)}<br><small>例:${esc(b.ex.join('、'))}。${esc(BUCKETS[k].note)}</small></td><td>${b.n}</td><td></td><td>${sel(M.bucketSel[k] || '', `data-bucket="${k}"`)}</td></tr>`).join('')
     + '</tbody></table>';
 }
@@ -1814,18 +1846,25 @@ function renderMigRest() {
     <p><button id="btnMigRest" type="button">これらを台帳に足す(フォルダなし)</button></p>`;
 }
 // ---- 入力 ----
+function migAutoKubun(x, tr) {   // 手術名が変わったら区分も合わせる(自分で選んだときはそのまま)
+  if (x.kubunSet) return;
+  x.kubun = migKubunOf(x.proc);
+  const sel = tr.querySelector('.mKubun'); if (sel) sel.value = x.kubun;
+}
 function onMigInput(ev) {
   const t = ev.target; const tr = t.closest('tr[data-i]'); if (!tr) return;
   const x = S.mig.list[Number(tr.dataset.i)]; if (x.done) return;
   if (t.classList.contains('mIn')) {
     x[t.dataset.k] = t.dataset.k === 'iso' || t.dataset.k === 'kubun' ? t.value : t.value.normalize('NFC').trim();
+    if (t.dataset.k === 'kubun') x.kubunSet = true;   // 自分で選んだ区分は、手術名を直しても変えない
+    if (t.dataset.k === 'proc') migAutoKubun(x, tr);
     if (x.iso && x.horse && x.proc) x.need = false;   // 直した=見た
   } else if (t.classList.contains('mOk')) { x.need = !t.checked; x.mergeOk = t.checked; }
   else if (t.classList.contains('mSkip')) { x.skip = t.checked; renderMigRest(); }
   else if (t.classList.contains('mLedger')) {
     const r = S.mig.oldRows.find((o) => o.r === Number(t.value));
     x.ledgerR = r ? r.r : 0;
-    if (r) { for (const k of ['farm', 'horse', 'proc']) if (r.vals[k]) { x[k] = String(r.vals[k]); tr.querySelector(`.mIn[data-k="${k}"]`).value = x[k]; } x.need = false; }
+    if (r) { for (const k of ['farm', 'horse', 'proc']) if (r.vals[k]) { x[k] = String(r.vals[k]); tr.querySelector(`.mIn[data-k="${k}"]`).value = x[k]; } migAutoKubun(x, tr); x.need = false; }
     renderMigRest();
   }
   refreshMig(); saveMigSoon();
@@ -2017,7 +2056,7 @@ window.TEST_HOOKS = {
   useRoot: (h) => openRoot(h),
   remember: async (h, parent = '') => { await idbSet('root', h); await idbSet('rootParent', parent); },
   afterPick: (h) => afterPick(h),
-  migrate: { loadHandle: (h) => loadOldFromHandle(h), state: () => S.mig, nameDate, guessParts, birthYear },
+  migrate: { loadHandle: (h) => loadOldFromHandle(h), state: () => S.mig, nameDate, guessParts, birthYear, kubunOf: migKubunOf },
   loadSource: (h) => loadFromHandle(h),
   state: S, fyOf, cleanPart, caseFolderName, sigOf, dateOf,
   ledger: { parseLedger, createLedgerBytes, appendLedgerRows, writeLedger, verifyLedger, zipRead, ledgerRowOf, refreshLedger, isoToSerial, NAME: LEDGER_NAME, flags: TEST_FLAGS },

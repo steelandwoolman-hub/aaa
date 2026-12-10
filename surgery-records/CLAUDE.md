@@ -27,8 +27,11 @@ node tests/test_tool_edge.js
 # 台帳(59項目。openpyxl で中身を確かめ、LibreOffice で開けるかも見る。Excel の手編集は openpyxl で再現)
 node tests/test_ledger.js /path/to/scratch/ledgertest
 
-# 前の年度フォルダの移し替え(104項目。模擬の年度フォルダは make_migration_sample.py をテストの中で作る)
+# 前の年度フォルダの移し替え(111項目。模擬の年度フォルダは make_migration_sample.py をテストの中で作る)
 node tests/test_migrate.js /path/to/scratch/migratetest
+
+# 移し替えのリハーサル(25項目・約1分。本番の大きさの模擬 167件・3,175ファイルを make_migration_large.py で作り、正解と比べる)
+node tests/test_rehearsal.js /path/to/scratch/rehearsaltest
 ```
 
 - 手術記録ツールのテストはページを http://127.0.0.1 で開き、ブラウザ内の仮のフォルダ(OPFS)を「選んだフォルダ」の代わりにする(file:// では OPFS が使えないため)。フォルダを選ぶ画面だけは `window.TEST_HOOKS` から渡す
