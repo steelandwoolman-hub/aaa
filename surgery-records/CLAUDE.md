@@ -6,7 +6,7 @@
 
 - 目的:手術症例の記録(Excel 台帳+症例フォルダ)を、移す・探す・集計する手間がかからない形に作り替える
 - スタック:単一 HTML(素の JavaScript、外部ライブラリなし)。検証は Python(模擬データ生成・openpyxl)+ Node の Playwright(Chromium)
-- エントリポイント:`tools/手術記録ツール.html`(新規症例+USB 取り込み。依頼者が Edge で開く)/`tools/現状診断.html`(現状診断。実行済み)
+- エントリポイント:`tools/手術記録ツール.html`(新規症例+USB 取り込み+台帳+前の年度フォルダの移し替え。依頼者が Edge で開く)/`tools/現状診断.html`(現状診断。実行済み)
 - 詳細な要件:requirements.md を参照
 
 ## 実行・検証方法
@@ -26,6 +26,9 @@ node tests/test_tool_edge.js
 
 # 台帳(59項目。openpyxl で中身を確かめ、LibreOffice で開けるかも見る。Excel の手編集は openpyxl で再現)
 node tests/test_ledger.js /path/to/scratch/ledgertest
+
+# 前の年度フォルダの移し替え(104項目。模擬の年度フォルダは make_migration_sample.py をテストの中で作る)
+node tests/test_migrate.js /path/to/scratch/migratetest
 ```
 
 - 手術記録ツールのテストはページを http://127.0.0.1 で開き、ブラウザ内の仮のフォルダ(OPFS)を「選んだフォルダ」の代わりにする(file:// では OPFS が使えないため)。フォルダを選ぶ画面だけは `window.TEST_HOOKS` から渡す

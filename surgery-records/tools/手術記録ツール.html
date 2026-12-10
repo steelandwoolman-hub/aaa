@@ -60,6 +60,31 @@
   #nMore summary { cursor: pointer; }
   .errtxt { color: var(--err); font-weight: bold; white-space: pre-wrap; }
   #ledgerBox { margin: 8px 0; }
+  .sublinks { margin: -6px 0 8px; font-size: .95rem; }
+  .scrollx { overflow-x: auto; }
+  main.wide { max-width: 1400px; }
+  table.mig { font-size: .88rem; min-width: 1150px; }
+  table.mig td.old { min-width: 12em; max-width: 16em; word-break: break-all; }
+  table.mig tr:has(+ tr.whyrow:not([hidden])) td { border-bottom: none; }
+  table.mig tr.whyrow td { padding-top: 0; }
+  table.mig td.nn { min-width: 13em; }
+  table.mig td.chk, table.mig td.st { white-space: nowrap; }
+  table.mig td { vertical-align: top; padding: 4px 5px; }
+  table.mig input:not([type=checkbox]), table.mig select { font: inherit; padding: 2px 4px; border: 1px solid var(--line); border-radius: 4px; width: 8em; }
+  table.mig input[type=date] { width: 9em; }
+  table.mig select.mKubun { width: 4.5em; }
+  table.mig select.mLedger { width: 12em; }
+  table.mig tr.need { background: #fff8c5; }
+  table.mig tr.done { background: #f0fff4; color: var(--sub); }
+  table.mig tr.skip { color: var(--sub); text-decoration: line-through; }
+  table.mig tr.skip input, table.mig tr.skip select { text-decoration: none; }
+  table.mig .why { color: #9a6700; }
+  table.mig .why .note { color: var(--sub); }
+  table.mig code { word-break: break-all; font-size: .82rem; }
+  table.migdev { font-size: .9rem; }
+  table.migdev tr.need { background: #fff8c5; }
+  .filters label { margin-right: 12px; }
+  #migCopyBar { position: sticky; bottom: 0; background: #fff; border-top: 1px solid var(--line); padding: 12px 0; }
   #mapBox { border: 1px solid var(--line); border-radius: 10px; padding: 4px 14px; margin: 12px 0; }
   #mapBox summary { cursor: pointer; font-weight: bold; }
   .tree, .tree ul { list-style: none; margin: 0; padding: 0; }
@@ -113,6 +138,7 @@
       <button id="btnGoImport" class="primary big">USB から取り込む</button>
       <button id="btnGoNew" class="big">新しい症例</button>
     </div>
+    <p class="sublinks"><button id="btnGoMigrate" class="link">前の年度フォルダ(20260401-20270331 など)の症例を移す</button></p>
     <div id="ledgerBox"></div>
     <details id="mapBox" open><summary>保存場所(エクスプローラーで探すとき)</summary><div id="mapTree"></div></details>
     <h2>最近の症例</h2>
@@ -185,12 +211,42 @@
     <div id="importResult"></div>
     <p><button id="btnImportBack" class="link">← ホームに戻る</button></p>
   </section>
+  <!-- 前の年度フォルダを移す -->
+  <section id="vMigrate" hidden>
+    <h2>前の年度フォルダの症例を移す</h2>
+    <p>古い年度フォルダ(20260401-20270331 など)の症例を、手術記録フォルダの年度フォルダへ<strong>コピー</strong>します。名前をそろえ、症例フォルダの中は機器ごとのフォルダに分けます。<strong>元のフォルダとファイルは何も変えません。</strong></p>
+    <p><small>ネットにつながった状態で行ってください(OneDrive の「クラウドだけ」にあるファイルを読むため)。途中でやめても、次は続きから始められます(もう一度同じフォルダを選んでください)。</small></p>
+    <button id="btnPickOld" class="primary big">古い年度フォルダを選ぶ</button>
+    <details><summary>うまく選べないとき</summary>
+      <p>次のボタンでも選べます。「アップロードしますか」と出ますが、このページは通信できないので、どこにも送信されません。</p>
+      <input type="file" id="oldInput" webkitdirectory multiple>
+    </details>
+    <div id="migSummary"></div>
+    <div id="migBody" hidden>
+      <h3>1. 名前を確かめる</h3>
+      <p><small>黄色の行は、ツールが決めきれなかったものです。直して「これでよい」にチェックを入れてください。症例ではないフォルダは「移さない」に。牧場名が分からないときは空欄のままでかまいません(フォルダ名は「牧場不明」になります)。</small></p>
+      <p class="filters">表示:<label><input type="radio" name="migFilter" value="all" checked> すべて</label><label><input type="radio" name="migFilter" value="need"> 要確認だけ</label><label><input type="radio" name="migFilter" value="done"> コピー済み</label></p>
+      <div id="migTable" class="scrollx"></div>
+      <h3>2. 機器を確かめる</h3>
+      <p><small>ファイル名の形ごとに機器を選びます。症例フォルダの中を、機器ごとのフォルダ(X線・エコー など)に分けて入れます。書き出しの中のフォルダの並びは崩しません(書き出しのフォルダの中で、ほとんど(4分の3以上)が別の機器のファイルなら、そのファイルもその機器に入れます)。USB から取り込んだときに覚えた形は、最初から選ばれています。</small></p>
+      <div id="migDevs" class="scrollx"></div>
+      <h3>3. コピーする</h3>
+      <p><label>はじめは <input type="number" id="migLimit" min="1" step="1" style="width:5em"> 件だけコピーする</label> <small>(空欄なら、確かめた症例を全部。最初は数件で試し、エクスプローラーと台帳で確かめてから残りをコピーすると安心です)</small></p>
+      <div id="migCopyBar">
+        <button id="btnMigCopy" class="primary big">確かめた症例をコピーする</button>
+        <span id="migProgress" hidden><progress id="migBar" max="1" value="0"></progress> <span id="migText"></span></span>
+      </div>
+      <div id="migResult"></div>
+      <div id="migLedgerRest"></div>
+    </div>
+    <p><button id="btnMigBack" class="link">← ホームに戻る</button></p>
+  </section>
 </main>
 
 <script>
 'use strict';
 // ===================== 設定 =====================
-const TOOL_VERSION = '0.3';
+const TOOL_VERSION = '0.4';
 const ROOT_NAME = '手術記録';
 const REC_DIR = '_ツールの記録';              // 手術記録フォルダの中に作る記録用フォルダ
 const PLACE_NAMES = { Desktop: 'デスクトップ', Documents: 'ドキュメント', Pictures: 'ピクチャ' };   // エクスプローラーでの呼び名
@@ -228,6 +284,7 @@ const fmtBytes = (n) => {
 function say(text, kind) { const m = $('msg'); m.textContent = text || ''; m.className = kind || 'info'; }
 function show(id) {
   for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== id;
+  document.querySelector('main').classList.toggle('wide', id === 'vMigrate');   // 移し替えの表は横に広い
   window.scrollTo(0, 0);
 }
 // 年度(4月始まり)
@@ -556,7 +613,7 @@ async function sourceProblem(h) {
 }
 const ROOT_INSIDE_MSG = '手術記録フォルダ(またはその写し)の中は、取り込み元に選べません。USB の中のフォルダを選んでください。';
 function problemByName(top) {
-  if (/^\d{8}\D\d{8}$/.test(top || '')) return '古い年度フォルダは、ここでは取り込めません(古い年度フォルダの移し替えは別の手順で行います)。';
+  if (/^\d{8}\D\d{8}$/.test(top || '')) return '古い年度フォルダは、ここでは取り込めません。ホームの「前の年度フォルダの症例を移す」から行ってください。';
   return '';
 }
 // 中身の並びが手術記録フォルダと同じ(記録用フォルダがある/「〇〇年度\日付_牧場_名号_手術名」がある)なら止める
@@ -737,18 +794,19 @@ async function placeFor(dir, name, file) {
   }
   throw new Error('同じ名前のファイルが多すぎます');
 }
-function errText(e, reading) {
+function errText(e, reading, readMsg) {
   if (!e) return '不明なエラー';
   if (e.name === 'QuotaExceededError') return '保存先の空き容量が足りません';
-  // 読み込み中の失敗は、ブラウザによって「network error」などと出るが、原因は USB 側
-  if (e.name === 'NotReadableError' || (reading && e.name !== 'NotAllowedError')) return 'USB から読めませんでした(USB が抜けた、またはファイルが変わった可能性があります)';
+  // 読み込み中の失敗は、ブラウザによって「network error」などと出るが、原因は読み元(USB など)の側
+  if (e.name === 'NotReadableError' || (reading && e.name !== 'NotAllowedError')) return readMsg || 'USB から読めませんでした(USB が抜けた、またはファイルが変わった可能性があります)';
   if (e.name === 'NotAllowedError' || e.name === 'SecurityError') return 'フォルダへの書き込みが許可されていません';
   if (e.name === 'NotFoundError') return '症例フォルダが見つかりません(名前を変えたか、移した可能性があります)';
   return e.message || e.name;
 }
 // files を dest へコピーする。全員に共通の上の階層は外し、分かれている階層だけ残す(1か所にまとまっていれば平らに入る)
-async function copyFiles(files, dest, tick) {
-  const r = { copied: 0, same: 0, renamed: 0, bytes: 0, ok: [], errors: [], aborted: false };
+// places:置いた場所(読み直しての突き合わせに使う)。readMsg:読み元が読めなかったときの知らせ
+async function copyFiles(files, dest, tick, readMsg) {
+  const r = { copied: 0, same: 0, renamed: 0, bytes: 0, ok: [], places: [], errors: [], aborted: false };
   const k = commonDepth(files); const dirs = new Map();
   const subDir = async (segs) => {
     const key = segs.join('/');
@@ -761,7 +819,7 @@ async function copyFiles(files, dest, tick) {
     try {
       dir = await subDir(e.rel.split('/').slice(k, -1));
       const place = await placeFor(dir, cleanFileName(e.name), e.file);
-      if (place.same) { r.same++; r.ok.push(e); }
+      if (place.same) { r.same++; r.ok.push(e); r.places.push({ e, dir, name: place.name }); }
       else {
         const fh = await dir.getFileHandle(place.name, { create: true }); created = place.name;
         const w = await fh.createWritable();
@@ -770,12 +828,12 @@ async function copyFiles(files, dest, tick) {
         if (got.size !== e.size) throw new Error(`コピー後の大きさが元と違います(元 ${e.size} / コピー ${got.size})`);
         created = null;
         if (place.renamed) r.renamed++;
-        r.copied++; r.bytes += e.size; r.ok.push(e);
+        r.copied++; r.bytes += e.size; r.ok.push(e); r.places.push({ e, dir, name: place.name });
       }
       consecutive = 0;
     } catch (err) {
       if (created && dir) { try { await dir.removeEntry(created); } catch (_) { /* 消せなくても続ける */ } }   // 途中までのファイルを残さない
-      r.errors.push({ rel: e.rel, msg: errText(err, reading) });
+      r.errors.push({ rel: e.rel, msg: errText(err, reading, readMsg) });
       if (++consecutive >= MAX_CONSECUTIVE_ERRORS) { r.aborted = true; tick(); break; }
     }
     tick();
@@ -1245,8 +1303,8 @@ async function ledgerLocked() {
 const inLedger = (L, d) => !!L && ((d.folder && L.folders.has(normFolder(d.folder))) || (d.date && d.horse && L.triples.has(tripleOf(d.date, d.horse, d.farm))));
 function ledgerRowOf(c) {
   const info = S.rec.cases[c.key] || {}; const det = info.detail || {};
-  const row = { date: c.date ? compactToISO(c.date) : '', kubun: info.kubun || '', farm: det.farm || c.farm, horse: det.horse || c.horse, proc: det.proc || c.proc, folder: `${c.fy}\\${c.name}` };
-  for (const k of DETAIL_KEYS) if (det[k]) row[k] = det[k];
+  const row = { date: c.date ? compactToISO(c.date) : '', kubun: info.kubun || '', farm: 'farm' in det ? det.farm : c.farm, horse: det.horse || c.horse, proc: det.proc || c.proc, folder: `${c.fy}\\${c.name}` };
+  for (const k of [...DETAIL_KEYS, 'after', 'reflection']) if (det[k] || det[k] === 0) row[k] = det[k];   // after・反省点は前の年度から移した症例だけ
   return row;
 }
 async function backupName(dir) {
@@ -1350,6 +1408,537 @@ async function doLedgerWrite() {
   } finally { $('btnLedgerWrite').disabled = false; }
 }
 
+// ===================== 前の年度フォルダを移す(段階C) =====================
+// 元のフォルダは読むだけ。症例ごとに名前をそろえ、ファイル名の形で機器のフォルダに分けてコピーし、読み直して大きさを突き合わせる。
+// 古い台帳(症例一覧)の行は、日付と名号で症例フォルダに結びつけ、新しい台帳に引き継ぐ。
+const REC_MIGRATE = '移し替え.json';
+const MIG_OTHER = 'その他';
+const MIG_DEVICES = [...DEVICES, MIG_OTHER];
+const MIG_SIG_MIN = 3;                        // これより少ない形は「そのほか」にまとめて1行で選ぶ
+const MIG_NEAR_DAYS = 7;                      // 古い台帳の行を選ぶとき、前後この日数の行を候補に出す
+const MIG_READ_MSG = '元のファイルを読めませんでした(OneDrive のクラウドだけにあってネットにつながっていない、またはファイルが動いた可能性があります)';
+const MIG_UNKNOWN_FARM = '牧場不明';
+const DOC_EXT = new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx', 'xlsm', 'csv', 'txt', 'rtf', 'ppt', 'pptx', 'odt', 'ods', 'html', 'htm']);
+const OLD_YEAR_RE = /^\d{8}\D\d{8}$/;
+const NAME_DELIM_RE = /[\s_\-－―‐・、,，()（）\[\]［］【】「」]+/;   // 「ー」はカタカナの中で使うので区切りにしない
+const FARM_SUFFIX_RE = /(牧場|ファーム|スタッド|ステーブル|農場|ランチ|ホースパーク|トレセン|トレーニングセンター|育成場)$/;
+const PROC_RE = /(鏡|去勢|骨折|整復|固定|開腹|疝痛|OCD|摘出|切除|除去|喉|鼻|歯|ヘルニア|腫瘍|腫瘤|メラノーマ|サルコイド|生検|縫合|創|洗浄|膿|切開|腱|靭帯|神経|蹄|X線|レントゲン|エコー|超音波|CT|MRI|検査|精査|手術|術|オペ|処置|帝王|子宮|卵巣|精巣|尿道|膀胱|結石|気管|形成|披裂|関節|骨|炎)/i;
+const SIDE_RE = /^(右|左|両)(前|後)?(肢)?$/;
+const EXAM_RE = /(検査|精査|エコー|超音波|X線|レントゲン|CT|MRI|生検)/i;
+const MIG_LEDGER_KEYS = ['tanto', 'age', 'ageUnit', 'sex', 'weight', 'species', 'disease', 'surgeon', 'anesthetist', 'anesthesia', 'before', 'after', 'reflection'];
+
+// 名前を比べるための形:全角半角・ひらがなカタカナ・空白や区切りの違いを無視
+const normName = (s) => String(s || '').normalize('NFKC').replace(/[\u3041-\u3096]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60))
+  .replace(/[\s_\-－―‐・、,，()（）\[\]［］【】「」.。]/g, '').toLowerCase();
+const horseCore = (h) => { const c = normName(h).replace(/ノ?(\d{4}|\d{2})$/, ''); return c.length >= 2 ? c : normName(h); };
+function validIso(y, m, d) {
+  const iso = `${y}-${pad(m)}-${pad(d)}`; const t = new Date(`${iso}T00:00:00`);
+  return !isNaN(t) && t.getMonth() + 1 === Number(m) && t.getDate() === Number(d) ? iso : '';
+}
+// 名前の先頭の日付(20260403 / 2026.04.03 / 2026-4-3 / 2026年4月3日)と残り
+function nameDate(name) {
+  const s = name.normalize('NFKC');
+  let m = s.match(/^\s*(20\d{2})(\d{2})(\d{2})(?!\d)/);
+  if (m) { const iso = validIso(m[1], m[2], m[3]); if (iso) return { iso, rest: s.slice(m[0].length) }; }
+  m = s.match(/^\s*(20\d{2})[.\-/年](\d{1,2})[.\-/月](\d{1,2})日?/);
+  if (m) { const iso = validIso(m[1], m[2], m[3]); if (iso) return { iso, rest: s.slice(m[0].length) }; }
+  return { iso: '', rest: s };
+}
+// 生年:2桁は 20xx、4桁は 1990〜来年
+function birthYear(t) {
+  const y = new Date().getFullYear() + 1;
+  if (/^\d{2}$/.test(t)) return 2000 + Number(t) <= y ? String(2000 + Number(t)) : '';
+  if (/^\d{4}$/.test(t)) return Number(t) >= 1990 && Number(t) <= y ? t : '';
+  return '';
+}
+// 名前の残りを、牧場名・名号・手術名に分ける。reasons は要確認にする理由、notes は知らせるだけのこと
+function guessParts(rest, known) {
+  const toks = rest.split(NAME_DELIM_RE).map((t) => t.trim()).filter(Boolean);
+  const isFarm = (t) => known.farm.has(normName(t)) || FARM_SUFFIX_RE.test(t);
+  const isHorse = (t) => known.horse.has(normName(t));
+  const isProc = (t) => known.proc.has(normName(t)) || SIDE_RE.test(t) || (PROC_RE.test(t) && !/^\d+$/.test(t));
+  const reasons = []; const notes = [];
+  const withYear = (h, y) => {   // 末尾の数字(生年)を「〇〇の2025」にそろえる
+    const m = h.match(/^(.*\D)の?(\d{4}|\d{2})$/);
+    if (m && birthYear(m[2]) && !/の\d{4}$/.test(h)) { notes.push('生年の書き方をそろえました(〇〇の2025)'); return `${m[1].replace(/の$/, '')}の${birthYear(m[2])}`; }
+    if (y && !/\d$/.test(h)) { notes.push('生年の書き方をそろえました(〇〇の2025)'); return `${h}の${birthYear(y)}`; }
+    return h;
+  };
+  // 決まりの並び(日付 牧場名 名号 手術名)に合うときは、その並びで分ける(牧場名が「〇〇牧場」でなくてもよい)
+  if (toks.length >= 3 && !isProc(toks[0]) && !isProc(toks[1]) && !birthYear(toks[0]) && !birthYear(toks[1]) && !isHorse(toks[0]) && !(isFarm(toks[1]) && !isFarm(toks[0]))) {
+    const y = birthYear(toks[2]) ? toks[2] : '';
+    const proc = toks.slice(y ? 3 : 2).join(' ');
+    if (!proc) reasons.push('手術・検査名が見つかりません');
+    return { farm: toks[0], horse: withYear(toks[1], y), proc, reasons, notes };
+  }
+  // 並びが違うときは、言葉の種類(〇〇牧場・古い台帳にある名前・手術らしい言葉)で分ける
+  let farm = ''; const proc = []; const others = [];
+  for (const t of toks) {
+    if (!farm && isFarm(t)) farm = t;
+    else if (isHorse(t)) others.unshift(t);
+    else if (isProc(t)) proc.push(t);
+    else others.push(t);
+  }
+  const years = others.filter((t) => birthYear(t)); const names = others.filter((t) => !birthYear(t));
+  let horse = names[0] || '';
+  if (names.length > 1) reasons.push('名号がどれか決めきれません');
+  if (horse) horse = withYear(horse, years.length === 1 ? years[0] : '');
+  if (!horse) reasons.push('名号が見つかりません');
+  if (!proc.length) reasons.push('手術・検査名が見つかりません');
+  return { farm, horse, proc: proc.join(' '), reasons, notes };
+}
+const migName = (x) => caseFolderName(x.iso, x.farm || MIG_UNKNOWN_FARM, x.horse, x.proc);
+const migKubunOf = (proc) => (EXAM_RE.test(proc) && !/手術|術|切除|摘出|整復|固定/.test(proc) ? '検査' : '手術');
+// 書き出しの付属(ビューアーの html・DICOMDIR など拡張子のないもの)。機器のファイルと離すと書き出しを開けなくなる
+const PART_EXT = new Set(['', 'html', 'htm', 'xml', 'xsl', 'js', 'css', 'exe', 'dll', 'inf', 'ini', 'ico', 'bat', 'cmd']);
+const MIG_KEEP_SHARE = 0.75;                  // 書き出しのフォルダの中で、この割合以上が別の機器なら、そのフォルダの機器に合わせる
+const kindOf = (name) => { const x = extOf(name); return PART_EXT.has(x) ? 'part' : IMG_EXT.has(x) || VID_EXT.has(x) ? 'media' : DOC_EXT.has(x) ? 'doc' : 'other'; };
+const BUCKETS = {
+  media: { label: 'そのほかの写真・動画(名前の形がばらばらのもの)', note: '同じフォルダにほかの機器のファイルがあるときは、その機器に入れます', dflt: '写真・動画' },
+  doc: { label: 'そのほかの書類(名前の形がばらばらのもの)', note: '同じフォルダにほかの機器のファイルがあるときは、その機器に入れます', dflt: '書類' },
+  other: { label: 'そのほかのファイル(名前の形がばらばらのもの)', note: '同じフォルダにほかの機器のファイルがあるときは、その機器に入れます', dflt: MIG_OTHER },
+  part: { label: '書き出しの付属ファイル(html・拡張子のないものなど)', note: '書き出しを開けるように、同じフォルダ(またはその上)の機器のファイルといっしょに入れます。機器のファイルがないときだけ、ここで選んだ所に入れます', dflt: '書類' },
+};
+
+// ---- 古い年度フォルダを読む ----
+async function oldProblem(h) {
+  try {
+    if (await h.isSameEntry(S.root) || await S.root.resolve(h)) return '手術記録フォルダの中は選べません。古い年度フォルダ(20260401-20270331 など)を選んでください。';
+    if (await h.resolve(S.root)) return `「${placeName(h.name)}」には手術記録フォルダが入っているので選べません。その中の古い年度フォルダ(20260401-20270331 など)を選んでください。`;
+  } catch (_) { /* 確かめられないときは中身で判断する */ }
+  return '';
+}
+async function pickOld() {
+  let h;
+  try { h = await window.showDirectoryPicker({ id: 'old', mode: 'read' }); } catch (e) { if (e.name === 'AbortError') return; throw e; }
+  await loadOldFromHandle(h);
+}
+async function loadOldFromHandle(h) {
+  const bad = await oldProblem(h); if (bad) return say(bad, 'err');
+  say('古い年度フォルダを調べています…(ファイルが多いと少し時間がかかります)');
+  const entries = []; const dirs = [];
+  for await (const [n, x] of h.entries()) if (x.kind === 'directory' && !SKIP_RE.test(n)) dirs.push(n.normalize('NFC'));
+  await walkDir(h, h.name, entries);
+  await prepareMigration(h.name.normalize('NFC'), entries, dirs);
+}
+async function loadOldFromInput(files) {
+  const entries = entriesFromInput(files);
+  const top = entries.length ? entries[0].rel.split('/')[0] : '';
+  await prepareMigration(top, entries, null);
+}
+async function prepareMigration(source, entries, dirNames) {
+  if (entries.some((e) => e.rel.split('/').includes(REC_DIR))) return say('手術記録フォルダ(またはその写し)は選べません。古い年度フォルダ(20260401-20270331 など)を選んでください。', 'err');
+  const byCase = new Map(); const loose = [];
+  for (const n of dirNames || []) byCase.set(n, []);
+  for (const e of entries) { const segs = e.rel.split('/'); if (segs.length < 3) loose.push(e); else { if (!byCase.has(segs[1])) byCase.set(segs[1], []); byCase.get(segs[1]).push(e); } }
+  if (!byCase.size) return say('選んだフォルダの中に症例のフォルダがありません。古い年度フォルダ(20260401-20270331 など)を選んでください。', 'err');
+  const dated = [...byCase.keys()].filter((n) => nameDate(n).iso).length;
+  if (!OLD_YEAR_RE.test(source) && dated < byCase.size / 2) return say(`「${placeName(source)}」は年度フォルダではないようです(日付で始まるフォルダが少ない)。古い年度フォルダ(20260401-20270331 など)を選んでください。`, 'err');
+  // 古い台帳:直下の Excel のうち、「年月日」と「名号」の見出しがあるもの
+  let ledgerNote = ''; let oldRows = []; let ledgerName = '';
+  for (const e of loose.filter((x) => /\.xlsx$|\.xlsm$/i.test(x.name))) {
+    try {
+      const L = await parseLedger(new Uint8Array(await e.file.arrayBuffer()));
+      if (!L.headerR) continue;
+      ledgerName = e.name; oldRows = oldLedgerRows(L); break;
+    } catch (err) { ledgerNote = `「${e.name}」は読めませんでした(${err.message || errText(err)})。`; }
+  }
+  const saved = await readJson(S.recDir, REC_MIGRATE, {});
+  const keep = (saved.sources && saved.sources[source]) || {};   // 年度フォルダごとに覚える
+  const known = migKnown(oldRows);
+  const list = [...byCase].map(([old, files]) => migGuess(source, old, files, known)).sort((a, b) => (a.iso || '9').localeCompare(b.iso || '9') || a.old.localeCompare(b.old));
+  matchOldLedger(list, oldRows);
+  for (const x of list) matchExisting(x);
+  for (const x of list) { x.need = x.reasons.length > 0; const k = keep.rows && keep.rows[x.old]; if (k) Object.assign(x, k); }
+  S.mig = { source, list, loose, oldRows, ledgerName, ledgerNote, devSel: { ...(keep.devSel || {}) }, bucketSel: { ...Object.fromEntries(Object.entries(BUCKETS).map(([k, b]) => [k, b.dflt])), ...(keep.bucketSel || {}) }, restDone: keep.restDone || [], filter: 'all' };
+  buildSigs();
+  fillMigDatalists();
+  renderMigration();
+  const nNeed = list.filter((x) => migStatus(x) === 'need').length;
+  say(`${list.length} 件の症例フォルダを読みました。${nNeed ? `黄色の「要確認」${nNeed} 件を確かめてください。` : '名前を確かめて、機器を選んでから「コピーする」を押してください。'}`, 'info');
+}
+function oldLedgerRows(L) {
+  const out = [];
+  const get = (row, k) => { const ci = L.colOf.get(k); const c = ci && row.cells.get(ci); return c ? c.v : null; };
+  for (const row of L.dataRows) {
+    const vals = {};
+    for (const k of L.colOf.keys()) {
+      if (k === 'no' || k === 'date' || k === 'folder' || k === 'kubun') continue;
+      let v = get(row, k); if (typeof v === 'string') v = v.trim();
+      if (v !== null && v !== '' && typeof v !== 'boolean') vals[k] = v;
+    }
+    const iso = cellToISO(get(row, 'date'));
+    if (!iso && !vals.horse) continue;
+    out.push({ r: row.r, iso, vals });
+  }
+  return out;
+}
+function migKnown(oldRows) {
+  const k = { farm: new Set(), horse: new Set(), proc: new Set() };
+  const add = (f, v) => { if (v && typeof v === 'string') k[f].add(normName(v)); };
+  for (const r of oldRows) for (const f of ['farm', 'horse', 'proc']) add(f, r.vals[f]);
+  for (const c of S.cases) for (const f of ['farm', 'horse', 'proc']) add(f, c[f]);
+  const L = S.ledger && S.ledger.L;
+  if (L) for (const f of ['farm', 'horse', 'proc']) if (L.values.has(f)) for (const v of L.values.get(f).keys()) add(f, v);
+  return k;
+}
+function migGuess(source, old, files, known) {
+  const nd = nameDate(old); const reasons = [];
+  let iso = nd.iso;
+  if (!iso) {
+    const ds = files.map((f) => dateOf({ rel: f.rel.split('/').slice(1).join('/'), mtime: f.mtime })).filter((d) => /^\d{4}-/.test(d)).sort();   // 年度フォルダの名前の日付は使わない
+    iso = ds.length ? ds[0] : '';
+    reasons.push(iso ? '名前に日付がありません(中のファイルの日付を入れました)' : '名前に日付がありません');
+  }
+  const g = guessParts(nd.rest, known);
+  if (!files.length) reasons.push('中にファイルがありません(症例のフォルダか確かめてください)');
+  return { old, files, iso, kubun: migKubunOf(g.proc), farm: g.farm, horse: g.horse, proc: g.proc, reasons: [...reasons, ...g.reasons], notes: g.notes, ledgerR: 0, skip: false, done: false, need: false, newKey: '', result: null };
+}
+// 古い台帳の行と症例フォルダを、日付と名前で結びつける
+function matchOldLedger(list, oldRows) {
+  const dates = new Set(oldRows.map((r) => r.iso).filter(Boolean));
+  for (const d of dates) {
+    const R = oldRows.filter((r) => r.iso === d); const F = list.filter((x) => x.iso === d);
+    const pairs = [];
+    for (const x of F) for (const r of R) {
+      const nm = normName(x.old); let sc = 0;
+      if (r.vals.horse && nm.includes(horseCore(r.vals.horse))) sc += 3;
+      if (r.vals.farm && nm.includes(normName(r.vals.farm))) sc += 1;
+      if (r.vals.proc && nm.includes(normName(r.vals.proc))) sc += 1;
+      pairs.push({ x, r, sc });
+    }
+    pairs.sort((a, b) => b.sc - a.sc);
+    const usedX = new Set(); const usedR = new Set();
+    for (const p of pairs) if (p.sc >= 3 && !usedX.has(p.x) && !usedR.has(p.r)) { useLedgerRow(p.x, p.r, false); usedX.add(p.x); usedR.add(p.r); }
+    const fx = F.filter((x) => !usedX.has(x)); const fr = R.filter((r) => !usedR.has(r));
+    if (fx.length === 1 && fr.length === 1) useLedgerRow(fx[0], fr[0], true);
+    else if (fx.length && fr.length) for (const x of fx) x.reasons.push('同じ日の古い台帳の行がどれか決めきれません(「古い台帳」の欄で選べます)');
+  }
+}
+function useLedgerRow(x, r, weak) {
+  x.ledgerR = r.r;
+  const v = r.vals;
+  if (v.farm) x.farm = String(v.farm);
+  if (v.horse) x.horse = String(v.horse);
+  if (v.proc) x.proc = String(v.proc);
+  x.kubun = migKubunOf(x.proc);
+  // 台帳の値で埋まったものは、見分けられなかった理由から外す
+  x.reasons = x.reasons.filter((s) => !/名号|手術・検査名/.test(s) || (/名号/.test(s) && !v.horse) || (/手術・検査名/.test(s) && !v.proc));
+  if (v.horse) x.notes = [];   // 名号は台帳のものを使う
+  if (weak) x.reasons.push(`古い台帳の行(${v.horse || '名号なし'})と日付だけで結びつけました`);
+}
+// 手術記録フォルダにすでにある同じ日・同じ名号の症例(お試しで取り込んだものなど)には、そこへ足す
+function matchExisting(x) {
+  if (!x.iso || !x.horse) return;
+  const c = S.cases.find((c) => c.date === x.iso.replace(/-/g, '') && c.horse && horseCore(c.horse) === horseCore(x.horse));
+  if (!c) return;
+  const info = S.rec.cases[c.key] || {}; const det = info.detail || {};
+  x.farm = 'farm' in det ? det.farm : c.farm; x.horse = det.horse || c.horse; x.proc = det.proc || c.proc;
+  if (migName(x) !== c.name) { x.farm = c.farm === MIG_UNKNOWN_FARM ? '' : c.farm; x.horse = c.horse; x.proc = c.proc; }
+  x.reasons.push(`手術記録にすでにある症例「${c.name}」に足します(同じ名前のファイルは中身を比べ、上書きしません)`);
+}
+// ---- 機器:ファイル名の形ごと ----
+function buildSigs() {
+  const m = new Map();
+  for (const x of S.mig.list) for (const f of x.files) {
+    const sg = sigOf(f.name);
+    if (!m.has(sg)) m.set(sg, { sig: sg, n: 0, ex: f.name, where: f.rel.split('/').slice(1, -1).join('\\'), kind: kindOf(f.name) });
+    m.get(sg).n++;
+  }
+  for (const v of m.values()) {
+    v.own = v.kind !== 'part' && (v.n >= MIG_SIG_MIN || !!S.rec.devices[v.sig] || v.sig in S.mig.devSel);
+    if (v.own && !(v.sig in S.mig.devSel) && S.rec.devices[v.sig]) S.mig.devSel[v.sig] = S.rec.devices[v.sig];
+  }
+  S.mig.sigs = m; S.mig.votes = null;
+}
+// フォルダごと(その下も含む)の機器の数。名前の形で機器を選んだファイルだけで数える
+function migVotes() {
+  if (S.mig.votes) return S.mig.votes;
+  const votes = new Map();
+  for (const x of S.mig.list) for (const g of x.files) {
+    const w = S.mig.sigs.get(sigOf(g.name)); const d = w && w.own && S.mig.devSel[w.sig]; if (!d) continue;
+    const segs = g.rel.split('/');
+    for (let i = 2; i < segs.length; i++) { const k = segs.slice(0, i).join('/'); if (!votes.has(k)) votes.set(k, new Map()); const m = votes.get(k); m.set(d, (m.get(d) || 0) + 1); }
+  }
+  return (S.mig.votes = votes);
+}
+// ファイルのあるフォルダから上へ(症例フォルダの直下まで。upToCase なら症例フォルダも)たどり、最初に機器の数があるフォルダの [いちばん多い機器, その割合]
+function nearVote(f, upToCase, onlyOwnDir) {
+  const segs = f.rel.split('/'); const votes = migVotes();
+  const low = upToCase ? 2 : 3; const high = segs.length - 1;
+  for (let i = high; i >= low && (!onlyOwnDir || i === high); i--) {
+    const m = votes.get(segs.slice(0, i).join('/')); if (!m) continue;
+    let top = ''; let n = 0; let all = 0; for (const [d, c] of m) { all += c; if (c > n) { top = d; n = c; } }
+    return [top, n / all];
+  }
+  return ['', 0];
+}
+function deviceFor(f) {
+  const v = S.mig.sigs.get(sigOf(f.name)); if (!v) return '';
+  if (v.kind === 'part') return nearVote(f, true, false)[0] || S.mig.bucketSel.part;
+  const inExport = f.rel.split('/').length > 3;   // 症例フォルダの中のフォルダ(書き出し)にある
+  if (v.own) {
+    const mine = S.mig.devSel[v.sig]; if (!mine) return '';
+    if (inExport) { const [top, share] = nearVote(f, false, true); if (top && top !== mine && share >= MIG_KEEP_SHARE) return top; }   // 書き出しを崩さない
+    return mine;
+  }
+  if (inExport) { const [top] = nearVote(f, false, true); if (top) return top; }
+  return S.mig.bucketSel[v.kind];
+}
+// ---- 状態 ----
+function migIssues(x) {
+  const out = [];
+  if (!x.iso) out.push('日付を入れてください');
+  if (!x.horse) out.push('名号を入れてください');
+  if (!x.proc) out.push('手術・検査名を入れてください');
+  if (x.iso && x.horse && x.proc) {
+    const n = migName(x);
+    if ([...n].length > MAX_NAME_CHARS) out.push(`名前が長すぎます(${[...n].length}文字。${MAX_NAME_CHARS}文字以内に)`);
+    if (S.mig.dupes && S.mig.dupes.has(n) && !x.mergeOk) out.push('ほかの行と同じ名前になります(同じ症例なら「これでよい」で1つのフォルダにまとめます。別の症例なら名前を直してください)');
+  }
+  return out;
+}
+function migStatus(x) {
+  if (x.done) return 'done';
+  if (x.skip) return 'skip';
+  return x.need || migIssues(x).length ? 'need' : 'ok';
+}
+function computeDupes() {
+  const cnt = new Map();
+  for (const x of S.mig.list) if (!x.skip && x.iso && x.horse && x.proc) { const n = migName(x); cnt.set(n, (cnt.get(n) || 0) + 1); }
+  S.mig.dupes = new Set([...cnt].filter(([, c]) => c > 1).map(([n]) => n));
+}
+const STATUS_LABEL = { done: 'コピー済み', skip: '移さない', need: '要確認', ok: 'OK' };
+let migSaveTimer = null;
+function saveMigSoon() { clearTimeout(migSaveTimer); migSaveTimer = setTimeout(() => saveMig().catch((e) => say('移し替えの記録を保存できませんでした:' + errText(e), 'err')), 600); }
+async function saveMig() {
+  clearTimeout(migSaveTimer);
+  const rows = {};
+  for (const x of S.mig.list) rows[x.old] = { iso: x.iso, kubun: x.kubun, farm: x.farm, horse: x.horse, proc: x.proc, reasons: x.reasons, notes: x.notes, ledgerR: x.ledgerR, mergeOk: !!x.mergeOk, skip: x.skip, done: x.done, need: x.need, newKey: x.newKey, result: x.result };
+  const all = await readJson(S.recDir, REC_MIGRATE, {});
+  const sources = all.sources && typeof all.sources === 'object' ? all.sources : {};
+  sources[S.mig.source] = { rows, devSel: S.mig.devSel, bucketSel: S.mig.bucketSel, restDone: S.mig.restDone, saved: new Date().toISOString() };
+  await saveRec(REC_MIGRATE, { version: 2, sources });
+}
+// ---- 画面 ----
+function fillMigDatalists() {
+  const add = (id, vals) => { const have = new Set([...$(id).options].map((o) => o.value)); $(id).insertAdjacentHTML('beforeend', [...new Set(vals)].filter((v) => v && !have.has(v)).map((v) => `<option value="${esc(v)}">`).join('')); };
+  const vs = (k) => S.mig.oldRows.map((r) => r.vals[k]).filter((v) => typeof v === 'string');
+  add('dlFarm', vs('farm')); add('dlHorse', vs('horse')); add('dlProc', vs('proc'));
+}
+function ledgerLabel(r) { const v = r.vals; return `${r.iso || '日付なし'} ${v.farm || ''} ${v.horse || ''} ${v.proc || ''}`.replace(/\s+/g, ' ').trim(); }
+function ledgerOptions(x) {
+  const t = Date.parse(x.iso) || 0;
+  const near = S.mig.oldRows.filter((r) => r.r === x.ledgerR || (r.iso && t && Math.abs(Date.parse(r.iso) - t) <= MIG_NEAR_DAYS * 86400000));
+  return `<option value="0">なし</option>` + near.map((r) => `<option value="${r.r}"${r.r === x.ledgerR ? ' selected' : ''}>${esc(ledgerLabel(r))}</option>`).join('');
+}
+function renderMigration() {
+  const M = S.mig; const L = M.list;
+  const files = L.reduce((n, x) => n + x.files.length, 0); const bytes = L.reduce((n, x) => n + x.files.reduce((m, f) => m + f.size, 0), 0);
+  const linked = new Set(L.filter((x) => x.ledgerR).map((x) => x.ledgerR)).size;
+  const looseNames = M.loose.map((e) => e.name);
+  $('migSummary').innerHTML = `<div class="result"><strong>「${esc(placeName(M.source))}」:症例フォルダ ${L.length} 件(${files} ファイル・${fmtBytes(bytes)})</strong><br>`
+    + (M.ledgerName ? `古い台帳「${esc(M.ledgerName)}」の症例一覧 ${M.oldRows.length} 行のうち ${linked} 行を症例フォルダに結びつけました(年齢・体重・コメントなども新しい台帳に引き継ぎます)。` : '古い台帳(「年月日」と「名号」の見出しがある Excel)は見つかりませんでした。')
+    + (M.ledgerNote ? `<br>${esc(M.ledgerNote)}` : '')
+    + (looseNames.length ? `<br>年度フォルダの直下のファイル ${looseNames.length} 件(${esc(looseNames.slice(0, 4).join('、'))}${looseNames.length > 4 ? ' など' : ''})は移しません(元の場所にそのまま残ります)。` : '')
+    + `<br><span id="migCounts"></span></div>`;
+  $('migBody').hidden = false;
+  renderMigTable(); renderMigDevs(); renderMigRest(); refreshMig();
+}
+function renderMigTable() {
+  const M = S.mig; computeDupes();
+  const show = M.list.map((x, i) => [x, i]).filter(([x]) => M.filter === 'all' || migStatus(x) === M.filter);
+  if (!show.length) { $('migTable').innerHTML = `<p>${M.filter === 'need' ? '要確認の行はありません。' : M.filter === 'done' ? 'コピー済みの行はまだありません。' : ''}</p>`; return; }
+  $('migTable').innerHTML = '<table class="mig"><thead><tr><th>状態</th><th></th><th>元のフォルダ</th><th>日付</th><th>区分</th><th>牧場名</th><th>名号</th><th>手術・検査名</th><th>古い台帳</th><th>新しい名前</th></tr></thead><tbody>'
+    + show.map(([x, i]) => { const dis = x.done ? ' disabled' : '';
+      return `<tr data-i="${i}"><td class="st"></td><td class="chk"><label><input type="checkbox" class="mOk"${x.need ? '' : ' checked'}${dis}> これでよい</label><br><label><input type="checkbox" class="mSkip"${x.skip ? ' checked' : ''}${dis}> 移さない</label></td><td class="old">${esc(x.old)}<br><small>${x.files.length} ファイル・${fmtBytes(x.files.reduce((n, f) => n + f.size, 0))}</small></td>
+      <td><input type="date" class="mIn" data-k="iso" value="${esc(x.iso)}"${dis}></td>
+      <td><select class="mIn mKubun" data-k="kubun"${dis}>${['手術', '検査', '処置'].map((k) => `<option${x.kubun === k ? ' selected' : ''}>${k}</option>`).join('')}</select></td>
+      <td><input class="mIn" data-k="farm" list="dlFarm" value="${esc(x.farm)}" placeholder="(不明なら空欄)"${dis}></td>
+      <td><input class="mIn" data-k="horse" list="dlHorse" value="${esc(x.horse)}"${dis}></td>
+      <td><input class="mIn" data-k="proc" list="dlProc" value="${esc(x.proc)}"${dis}></td>
+      <td><select class="mLedger"${dis}>${ledgerOptions(x)}</select></td>
+      <td class="nn"></td></tr>
+      <tr class="whyrow" data-w="${i}" hidden><td></td><td colspan="9" class="why"></td></tr>`; }).join('')
+    + '</tbody></table>';
+}
+// 入力を作り直さずに、状態・理由・新しい名前・数だけ書き換える(入力中のカーソルを失わないように)
+function refreshMig() {
+  const M = S.mig; computeDupes();
+  for (const tr of document.querySelectorAll('#migTable tr[data-i]')) {
+    const x = M.list[Number(tr.dataset.i)]; const st = migStatus(x);
+    tr.className = st;
+    tr.querySelector('.st').textContent = STATUS_LABEL[st];
+    const why = [...(x.done ? [] : x.need ? x.reasons : []), ...(x.done || x.skip ? [] : migIssues(x))];
+    const notes = x.done || x.skip ? [] : x.notes || [];
+    const wr = tr.nextElementSibling;   // 理由は次の行に、横いっぱいに出す
+    wr.className = `whyrow ${st}`; wr.hidden = !why.length && !notes.length;
+    wr.querySelector('.why').innerHTML = esc(why.join(' / ')) + (notes.length ? `<span class="note">${why.length ? ' / ' : ''}${esc(notes.join(' / '))}</span>` : '');
+    tr.querySelector('.nn').innerHTML = x.skip ? '' : x.done ? `<code>${esc(x.newKey.replace('/', '\\'))}</code>` : (x.iso && x.horse && x.proc ? `<code>${esc(fyOf(x.iso))}\\${esc(migName(x))}</code>` : '-');
+    tr.querySelector('.mOk').checked = !x.need && !(S.mig.dupes.has(x.iso && x.horse && x.proc ? migName(x) : '') && !x.mergeOk);
+  }
+  const c = { done: 0, skip: 0, need: 0, ok: 0 }; for (const x of M.list) c[migStatus(x)]++;
+  $('migCounts').textContent = `コピーできる ${c.ok} 件・要確認 ${c.need} 件・コピー済み ${c.done} 件・移さない ${c.skip} 件`;
+  const noDev = devMissing();
+  const lim = migLimit(); const n = lim ? Math.min(lim, c.ok) : c.ok;
+  $('btnMigCopy').textContent = `確かめた症例をコピーする(${n} 件${n < c.ok ? `。残り ${c.ok - n} 件は次に` : ''})`;
+  $('btnMigCopy').disabled = S.busy || !c.ok;
+  for (const r of document.querySelectorAll('#migDevs tr[data-sig], #migDevs tr[data-bucket]')) {
+    const v = r.dataset.sig ? M.devSel[r.dataset.sig] : M.bucketSel[r.dataset.bucket]; r.className = v ? '' : 'need';
+  }
+  if (noDev) $('migCounts').textContent += `(機器が決まっていないファイルの形が ${noDev} 種類あります)`;
+}
+const migLimit = () => { const v = Math.floor(Number($('migLimit').value)); return v > 0 ? v : 0; };   // 「はじめは〇件だけ」
+function devMissing() {
+  const need = new Set();
+  for (const x of S.mig.list) if (!x.done && !x.skip) for (const f of x.files) if (!deviceFor(f)) need.add(sigOf(f.name));
+  return need.size;
+}
+function renderMigDevs() {
+  const M = S.mig; const own = [...M.sigs.values()].filter((v) => v.own).sort((a, b) => b.n - a.n);
+  const buckets = {}; for (const v of M.sigs.values()) if (!v.own) { const b = buckets[v.kind] || (buckets[v.kind] = { n: 0, ex: [] }); b.n += v.n; if (b.ex.length < 3) b.ex.push(v.ex); }
+  const sel = (cur, attr) => `<select class="dSel" ${attr}><option value="">— 選んでください —</option>${MIG_DEVICES.map((d) => `<option${cur === d ? ' selected' : ''}>${esc(d)}</option>`).join('')}</select>`;
+  $('migDevs').innerHTML = '<table class="migdev"><thead><tr><th>ファイル名の例</th><th>数</th><th>入っている場所の例</th><th>機器</th></tr></thead><tbody>'
+    + own.map((v) => `<tr data-sig="${esc(v.sig)}"><td>${esc(v.ex)}</td><td>${v.n}</td><td><small>${esc(v.where || '(症例フォルダの直下)')}</small></td><td>${sel(M.devSel[v.sig] || '', `data-sig="${esc(v.sig)}"`)}</td></tr>`).join('')
+    + Object.entries(buckets).map(([k, b]) => `<tr data-bucket="${k}"><td>${esc(BUCKETS[k].label)}<br><small>例:${esc(b.ex.join('、'))}。${esc(BUCKETS[k].note)}</small></td><td>${b.n}</td><td></td><td>${sel(M.bucketSel[k] || '', `data-bucket="${k}"`)}</td></tr>`).join('')
+    + '</tbody></table>';
+}
+function renderMigRest() {
+  const M = S.mig;
+  const used = new Set(M.list.filter((x) => !x.skip && x.ledgerR).map((x) => x.ledgerR));
+  const rest = M.oldRows.filter((r) => !used.has(r.r) && !M.restDone.includes(r.r));
+  if (!rest.length) { $('migLedgerRest').innerHTML = ''; return; }
+  $('migLedgerRest').innerHTML = `<h3>症例フォルダが見つからない古い台帳の行(${rest.length} 行)</h3>
+    <p><small>名前の表の「古い台帳」の欄で結びつけられるものは、そちらで選んでください。フォルダのない症例として台帳に足すこともできます(フォルダ列は空になります)。</small></p>
+    <table><thead><tr><th>年月日</th><th>牧場名</th><th>名号</th><th>手術・検査名</th></tr></thead><tbody>${rest.map((r) => `<tr><td>${esc(r.iso || '-')}</td><td>${esc(r.vals.farm || '')}</td><td>${esc(r.vals.horse || '')}</td><td>${esc(r.vals.proc || '')}</td></tr>`).join('')}</tbody></table>
+    <p><button id="btnMigRest" type="button">これらを台帳に足す(フォルダなし)</button></p>`;
+}
+// ---- 入力 ----
+function onMigInput(ev) {
+  const t = ev.target; const tr = t.closest('tr[data-i]'); if (!tr) return;
+  const x = S.mig.list[Number(tr.dataset.i)]; if (x.done) return;
+  if (t.classList.contains('mIn')) {
+    x[t.dataset.k] = t.dataset.k === 'iso' || t.dataset.k === 'kubun' ? t.value : t.value.normalize('NFC').trim();
+    if (x.iso && x.horse && x.proc) x.need = false;   // 直した=見た
+  } else if (t.classList.contains('mOk')) { x.need = !t.checked; x.mergeOk = t.checked; }
+  else if (t.classList.contains('mSkip')) { x.skip = t.checked; renderMigRest(); }
+  else if (t.classList.contains('mLedger')) {
+    const r = S.mig.oldRows.find((o) => o.r === Number(t.value));
+    x.ledgerR = r ? r.r : 0;
+    if (r) { for (const k of ['farm', 'horse', 'proc']) if (r.vals[k]) { x[k] = String(r.vals[k]); tr.querySelector(`.mIn[data-k="${k}"]`).value = x[k]; } x.need = false; }
+    renderMigRest();
+  }
+  refreshMig(); saveMigSoon();
+}
+function onMigDev(ev) {
+  const t = ev.target; if (!t.classList.contains('dSel')) return;
+  S.mig.votes = null;
+  if (t.dataset.sig) { if (t.value) S.mig.devSel[t.dataset.sig] = t.value; else delete S.mig.devSel[t.dataset.sig]; }
+  else S.mig.bucketSel[t.dataset.bucket] = t.value;
+  refreshMig(); saveMigSoon();
+}
+// ---- コピー ----
+function migDetail(x) {
+  const d = { farm: x.farm, horse: x.horse, proc: x.proc };
+  const r = x.ledgerR && S.mig.oldRows.find((o) => o.r === x.ledgerR);
+  if (r) for (const k of MIG_LEDGER_KEYS) if (r.vals[k] !== undefined) d[k] = typeof r.vals[k] === 'number' ? r.vals[k] : String(r.vals[k]);
+  return d;
+}
+async function checkPlaces(places) {
+  let ok = 0; const bad = [];
+  for (const p of places) {
+    try { const f = await (await p.dir.getFileHandle(p.name)).getFile(); if (f.size === p.e.size) ok++; else bad.push(`${p.e.rel}(大きさが違います)`); }
+    catch (_) { bad.push(`${p.e.rel}(コピー先に見つかりません)`); }
+  }
+  return { ok, bad };
+}
+async function doMigCopy() {
+  if (S.busy) return;
+  let ready = S.mig.list.filter((x) => migStatus(x) === 'ok');
+  if (!ready.length) return say('コピーできる症例がありません。名前の表の「要確認」を直してください。', 'err');
+  if (migLimit()) ready = ready.slice(0, migLimit());   // 日付の早いものから
+  const noDev = ready.filter((x) => x.files.some((f) => !deviceFor(f)));
+  if (noDev.length) return say(`機器が決まっていないファイルの形があります。「2. 機器を確かめる」の黄色の行で機器を選んでください(関係する症例 ${noDev.length} 件)。`, 'err');
+  S.busy = true; setMigBusy(true);
+  const total = ready.reduce((n, x) => n + x.files.length, 0); let done = 0;
+  $('migProgress').hidden = false; $('migBar').max = Math.max(total, 1); $('migBar').value = 0;
+  const tick = () => { done++; $('migBar').value = done; $('migText').textContent = `${done} / ${total} ファイル`; };
+  const results = []; let aborted = false;
+  try {
+    for (const x of ready) {
+      const fy = fyOf(x.iso); const name = migName(x); const key = `${fy}/${name}`;
+      const res = { x, key, copied: 0, same: 0, renamed: 0, bytes: 0, errors: [], byDev: {}, check: null };
+      try {
+        const caseDir = await (await S.root.getDirectoryHandle(fy, { create: true })).getDirectoryHandle(name, { create: true });
+        const byDev = new Map(); for (const f of x.files) { const d = deviceFor(f); if (!byDev.has(d)) byDev.set(d, []); byDev.get(d).push(f); }
+        const places = [];
+        for (const [dev, files] of byDev) {
+          const r = await copyFiles(files, await caseDir.getDirectoryHandle(dev, { create: true }), tick, MIG_READ_MSG);
+          res.copied += r.copied; res.same += r.same; res.renamed += r.renamed; res.bytes += r.bytes; res.errors.push(...r.errors); places.push(...r.places);
+          res.byDev[dev] = (res.byDev[dev] || 0) + r.ok.length;
+          if (r.aborted) { aborted = true; break; }
+        }
+        res.check = await checkPlaces(places);   // 置いたファイルを読み直して、大きさを元と突き合わせる
+        if (!res.errors.length && !aborted && res.check.ok === x.files.length) {
+          const stamp = new Date().toISOString();
+          x.done = true; x.newKey = key; x.result = { files: x.files.length, bytes: x.files.reduce((n, f) => n + f.size, 0), byDev: res.byDev, at: stamp };
+          if (!S.rec.cases[key]) S.rec.cases[key] = { kubun: x.kubun, created: new Date(`${x.iso}T12:00:00`).toISOString(), detail: migDetail(x), from: `${S.mig.source}\\${x.old}`, migrated: stamp };
+          for (const f of x.files) { const d = deviceFor(f); S.rec.imported[keyOf(f)] = [key, d, stamp]; const v = S.mig.sigs.get(sigOf(f.name)); if (v && v.own && S.mig.devSel[v.sig]) S.rec.devices[v.sig] = S.mig.devSel[v.sig]; }   // 覚えるのは選んだ機器(書き出しに合わせて入れた先ではない)
+        } else if (!res.errors.length) res.errors.push(...res.check.bad.map((b) => ({ rel: '', msg: b })));
+      } catch (e) { res.errors.push({ rel: '', msg: errText(e) }); }
+      results.push(res);
+      await saveRec(REC_CASES, S.rec.cases); await saveRec(REC_IMPORTED, S.rec.imported); await saveRec(REC_DEVICES, S.rec.devices); await saveMig();
+      if (aborted) break;
+    }
+  } catch (e) {
+    say('記録の保存中にエラーが出ました:' + errText(e), 'err');
+  } finally { S.busy = false; setMigBusy(false); $('migProgress').hidden = true; }
+  // 台帳:コピーできた症例を日付の順に足す
+  await scanCases();
+  const okRes = results.filter((r) => r.x.done);
+  let lmsg = ''; let lerr = false;
+  const rows = [...new Set(okRes.map((r) => r.key))].map((k) => S.cases.find((c) => c.key === k)).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date)).map(ledgerRowOf);
+  if (rows.length) {
+    try { const r = await writeLedger(rows); lmsg = r.added ? `台帳(${inRoot(LEDGER_NAME)})に ${r.added} 行足しました${rows.length > r.added ? `(${rows.length - r.added} 件はすでに台帳にありました)` : ''}。` : '台帳にはすでに入っていました。'; }
+    catch (e) { lmsg = ledgerErrText(e); lerr = true; }
+    await refreshLedger();
+  }
+  const bad = results.filter((r) => !r.x.done);
+  const sum = (k) => okRes.reduce((n, r) => n + r.x.result[k], 0);
+  $('migResult').innerHTML = (okRes.length ? `<div class="result"><strong>コピーして突き合わせました:${okRes.length} 件・${sum('files')} ファイル・${fmtBytes(sum('bytes'))}(コピー先を読み直して、すべて元と同じ大きさ)</strong><br>`
+    + okRes.slice(0, 50).map((r) => `${esc(r.x.old)} → ${esc(inRoot(...r.key.split('/')))}(${Object.entries(r.byDev).map(([d, n]) => `${esc(d)} ${n}`).join('・') || 'ファイルなし'}${r.same ? `/すでにあった ${r.same}` : ''}${r.renamed ? `/名前を変えて保存 ${r.renamed}` : ''})`).join('<br>')
+    + (okRes.length > 50 ? `<br>ほか ${okRes.length - 50} 件` : '') + '</div>' : '')
+    + (bad.length ? `<div class="result bad"><strong>うまくいかなかった症例 ${bad.length} 件</strong>(コピーできた分は二重には入りません。もう一度「コピーする」を押すと、残りだけ続けます)<br>`
+      + bad.map((r) => `${esc(r.x.old)}:${r.errors.slice(0, 3).map((e) => esc(`${e.rel ? e.rel + ' … ' : ''}${e.msg}`)).join('<br>')}`).join('<br>') + '</div>' : '');
+  renderMigTable(); renderMigDevs(); renderMigRest(); refreshMig();
+  const head = bad.length || aborted ? 'うまくいかなかったものがあります。下の結果を見てください。' : `${okRes.length} 件をコピーしました。元のフォルダはそのまま残っています。`;
+  say(`${head}${lmsg ? '\n' + lmsg : ''}`, bad.length || aborted || lerr ? 'err' : 'ok');
+}
+async function doMigRest() {
+  const M = S.mig; const used = new Set(M.list.filter((x) => !x.skip && x.ledgerR).map((x) => x.ledgerR));
+  const rest = M.oldRows.filter((r) => !used.has(r.r) && !M.restDone.includes(r.r));
+  if (!rest.length) return;
+  const rows = [...rest].sort((a, b) => (a.iso || '9').localeCompare(b.iso || '9')).map((r) => {
+    const d = { date: r.iso, kubun: migKubunOf(String(r.vals.proc || '')) };
+    for (const k of ['farm', 'horse', 'proc', ...MIG_LEDGER_KEYS]) if (r.vals[k] !== undefined) d[k] = r.vals[k];
+    return d;
+  });
+  try {
+    const r = await writeLedger(rows);
+    M.restDone.push(...rest.map((x) => x.r)); await saveMig(); await refreshLedger();
+    renderMigRest();
+    say(`台帳(${inRoot(LEDGER_NAME)})に ${r.added} 行足しました(フォルダなし)${rows.length > r.added ? `。${rows.length - r.added} 行はすでに台帳にありました` : ''}。`, 'ok');
+  } catch (e) { await refreshLedger().catch(() => {}); say(ledgerErrText(e), 'err'); }
+}
+function setMigBusy(on) {
+  for (const id of ['btnMigCopy', 'btnPickOld', 'btnMigBack', 'oldInput', 'migLimit']) $(id).disabled = on;
+  if (on) for (const el of document.querySelectorAll('#migTable input, #migTable select, #migDevs select')) el.disabled = true;
+}
+function openMigrate() {
+  if (S.mig && S.mig.list) { renderMigration(); } else { $('migBody').hidden = true; $('migSummary').innerHTML = ''; }
+  $('migResult').innerHTML = ''; show('vMigrate'); say('');
+}
+
 // ===================== 画面の動き =====================
 function guard(fn) {
   return async (...a) => {
@@ -1409,6 +1998,17 @@ $('groups').addEventListener('click', guard(async (ev) => {
   else if (t.classList.contains('uNew')) { const u = g.units[Number(t.dataset.u)]; openNew(g.date, (key) => { u.caseKey = key; g.open = true; renderGroups(); show('vImport'); }); }
   else if (t.classList.contains('gSkip')) await skipGroup(Number(t.dataset.i));
 }));
+$('btnGoMigrate').addEventListener('click', () => openMigrate());
+$('btnPickOld').addEventListener('click', guard(pickOld));
+$('oldInput').addEventListener('change', guard(async (ev) => { if (ev.target.files.length) await loadOldFromInput(ev.target.files); }));
+$('migTable').addEventListener('input', onMigInput);
+$('migTable').addEventListener('change', onMigInput);
+$('migDevs').addEventListener('change', onMigDev);
+$('btnMigCopy').addEventListener('click', guard(doMigCopy));
+$('migLimit').addEventListener('input', () => { if (S.mig && S.mig.list) refreshMig(); });
+$('migLedgerRest').addEventListener('click', guard(async (ev) => { if (ev.target.id === 'btnMigRest') await doMigRest(); }));
+for (const r of document.querySelectorAll('input[name=migFilter]')) r.addEventListener('change', () => { S.mig.filter = r.value; renderMigTable(); refreshMig(); });
+$('btnMigBack').addEventListener('click', () => { renderHome(); show('vHome'); say(''); });
 window.addEventListener('beforeunload', (ev) => { if (S.busy) { ev.preventDefault(); ev.returnValue = ''; } });
 window.addEventListener('unhandledrejection', (ev) => say('エラーが出ました:' + errText(ev.reason), 'err'));
 
@@ -1417,6 +2017,7 @@ window.TEST_HOOKS = {
   useRoot: (h) => openRoot(h),
   remember: async (h, parent = '') => { await idbSet('root', h); await idbSet('rootParent', parent); },
   afterPick: (h) => afterPick(h),
+  migrate: { loadHandle: (h) => loadOldFromHandle(h), state: () => S.mig, nameDate, guessParts, birthYear },
   loadSource: (h) => loadFromHandle(h),
   state: S, fyOf, cleanPart, caseFolderName, sigOf, dateOf,
   ledger: { parseLedger, createLedgerBytes, appendLedgerRows, writeLedger, verifyLedger, zipRead, ledgerRowOf, refreshLedger, isoToSerial, NAME: LEDGER_NAME, flags: TEST_FLAGS },
