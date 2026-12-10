@@ -28,14 +28,27 @@ const { installOpfs, msg, visible, clickAndWait } = H;
 
   await page.goto(url);
   await installOpfs(page);
+  await page.waitForFunction(() => !document.getElementById('vSetup').hidden || !document.getElementById('vHome').hidden || !document.getElementById('vResume').hidden);
   check('初回は「手術記録フォルダを選ぶ」画面', await visible(page, 'vSetup'));
 
-  // --- 手術記録フォルダを用意(OneDrive/手術記録 の代わり) ---
-  await page.evaluate(async () => { const r = await window.__dir('OneDrive/手術記録'); await TEST_HOOKS.remember(r); await TEST_HOOKS.useRoot(r); });
-  check('フォルダを開くとホーム画面', await visible(page, 'vHome'));
+  // --- 手術記録フォルダを用意:デスクトップを選ぶ → 「この場所で始める」(フォルダを選ぶ画面だけ TEST_HOOKS から渡す) ---
+  await page.evaluate(async () => TEST_HOOKS.afterPick(await window.__dir('Desktop')));
+  check('デスクトップを選ぶと、作る前にできあがる場所を見せる', await page.evaluate(() => !document.getElementById('rootChoice').hidden)
+    && (await page.textContent('#rootSentence')).includes('「デスクトップ」の中に「手術記録」フォルダを作って使います')
+    && /^デスクトップ\\手術記録\\\d{4}年度\\\d{8}_牧場名_名号_手術名$/.test(await page.textContent('#rootPreviewCase'))
+    && (await page.textContent('#rootPreviewLedger')) === 'デスクトップ\\手術記録\\手術記録台帳.xlsx',
+    [await page.textContent('#rootSentence'), await page.textContent('#rootPreviewCase'), await page.textContent('#rootPreviewLedger')]);
+  check('まだ何も作らない(押すまで)', !(await page.evaluate(async () => !!(await window.__dir('Desktop/手術記録', false).catch(() => null)))));
+  await page.click('#btnMakeRoot');
+  await page.waitForFunction(() => !document.getElementById('vHome').hidden);
+  check('フォルダを開くとホーム画面(場所は「デスクトップ\\手術記録」)', await visible(page, 'vHome') && (await page.textContent('#rootName')) === 'デスクトップ\\手術記録', await page.textContent('#rootName'));
   check('症例がないときの案内', (await page.textContent('#caseList')).includes('まだ症例がありません'));
-  check('記録用フォルダができる', Object.keys(await page.evaluate(() => window.__tree('OneDrive/手術記録'))).length === 0
-    && await page.evaluate(async () => !!(await window.__dir('OneDrive/手術記録/_ツールの記録', false))));
+  const mapText = async () => (await page.textContent('#mapTree')).replace(/\s+/g, ' ');
+  await page.waitForFunction(() => document.getElementById('mapTree').textContent.includes('手術記録台帳.xlsx'));
+  let mt = await mapText();
+  check('ホームに保存場所の地図(症例がないとき)', mt.includes('デスクトップ') && mt.includes('手術記録← ツールで選んだフォルダ') && mt.includes('_ツールの記録') && mt.includes('年度フォルダは、症例を作るとできます') && mt.includes('まだありません'), mt);
+  check('記録用フォルダができる', Object.keys(await page.evaluate(() => window.__tree('Desktop/手術記録'))).length === 0
+    && await page.evaluate(async () => !!(await window.__dir('Desktop/手術記録/_ツールの記録', false))));
 
   // --- 新しい症例(画面から) ---
   await page.click('#btnGoNew');
@@ -43,10 +56,18 @@ const { installOpfs, msg, visible, clickAndWait } = H;
   await page.fill('#nFarm', 'テスト牧場');
   await page.fill('#nHorse', 'サクラの2025');
   await page.fill('#nProc', '関節鏡');
-  check('作られるフォルダ名の表示', (await page.textContent('#nPreview')) === '2026年度\\20261208_テスト牧場_サクラの2025_関節鏡', await page.textContent('#nPreview'));
+  check('作られるフォルダの場所の表示', (await page.textContent('#nPreview')) === 'デスクトップ\\手術記録\\2026年度\\20261208_テスト牧場_サクラの2025_関節鏡', await page.textContent('#nPreview'));
   await clickAndWait(page, '#btnCreate');
-  check('症例フォルダを作った案内', (await msg(page)).includes('症例フォルダを作りました'), await msg(page));
-  check('年度フォルダの中に症例フォルダができた', await page.evaluate(async () => !!(await window.__dir('OneDrive/手術記録/2026年度/20261208_テスト牧場_サクラの2025_関節鏡', false))));
+  check('症例フォルダを作った案内(場所つき)', (await msg(page)).includes('症例フォルダを作りました:デスクトップ\\手術記録\\2026年度\\20261208_テスト牧場_サクラの2025_関節鏡')
+    && (await msg(page)).includes('台帳(デスクトップ\\手術記録\\手術記録台帳.xlsx)を作って'), await msg(page));
+  await page.waitForFunction(() => document.getElementById('mapTree').textContent.includes('いちばん新しい症例'));
+  mt = await mapText();
+  check('地図:年度フォルダ・症例・台帳がエクスプローラーと同じ並び(フォルダが先、台帳が最後)', mt.includes('2026年度← 症例 1 件') && mt.includes('20261208_テスト牧場_サクラの2025_関節鏡← いちばん新しい症例')
+    && mt.includes('手術記録台帳.xlsx← Excel の一覧(全年度で1つ)。ここを開きます')
+    && mt.indexOf('_ツールの記録') < mt.indexOf('2026年度') && mt.indexOf('2026年度') < mt.indexOf('手術記録台帳.xlsx'), mt);
+  check('地図:台帳の行が目立つ', (await page.textContent('#mapTree .hl')).includes('手術記録台帳.xlsx'));
+  check('台帳の案内にも場所', (await page.textContent('#ledgerBox')).includes('台帳:デスクトップ\\手術記録\\手術記録台帳.xlsx'), await page.textContent('#ledgerBox'));
+  check('年度フォルダの中に症例フォルダができた', await page.evaluate(async () => !!(await window.__dir('Desktop/手術記録/2026年度/20261208_テスト牧場_サクラの2025_関節鏡', false))));
   check('ホームの一覧に出る(区分つき)', /2026-12-08\s*手術\s*テスト牧場\s*サクラの2025\s*関節鏡/.test((await page.textContent('#caseList')).replace(/\s+/g, ' ')), await page.textContent('#caseList'));
 
   // 同じ症例をもう一度 → 止める
@@ -57,7 +78,7 @@ const { installOpfs, msg, visible, clickAndWait } = H;
   // 使えない文字・区切り文字・年度の境目(3/31 は前の年度)
   await page.fill('#nDate', '2027-03-31'); await page.fill('#nFarm', 'A/B牧場'); await page.fill('#nHorse', 'X_Y'); await page.check('input[name=nKubun][value=検査]'); await page.fill('#nProc', '内視鏡:上部');
   await clickAndWait(page, '#btnCreate');
-  check('使えない文字と「_」を置き換え、3/31 は前の年度', await page.evaluate(async () => !!(await window.__dir('OneDrive/手術記録/2026年度/20270331_A-B牧場_X-Y_内視鏡-上部', false))), await msg(page));
+  check('使えない文字と「_」を置き換え、3/31 は前の年度', await page.evaluate(async () => !!(await window.__dir('Desktop/手術記録/2026年度/20270331_A-B牧場_X-Y_内視鏡-上部', false))), await msg(page));
   check('部品: 4/1 からは次の年度', await page.evaluate(() => TEST_HOOKS.fyOf('2027-04-01') === '2027年度' && TEST_HOOKS.fyOf('2026-04-01') === '2026年度' && TEST_HOOKS.fyOf('2027-01-15') === '2026年度'));
   check('入力欄の候補に過去の牧場名が出る', (await page.innerHTML('#dlFarm')).includes('テスト牧場'));
 
@@ -99,13 +120,14 @@ const { installOpfs, msg, visible, clickAndWait } = H;
   await page.check('.gDev[data-i="1"][value="X線"]');
   await H.copyAndWait(page);
   check('コピー完了の案内', (await msg(page)).includes('コピーが終わりました'), await msg(page));
-  let tree = await page.evaluate(() => window.__tree('OneDrive/手術記録/2026年度'));
+  let tree = await page.evaluate(() => window.__tree('Desktop/手術記録/2026年度'));
   const X = '20261208_テスト牧場_サクラの2025_関節鏡/X線/';
   check('分かれているフォルダ(A・B)だけ残して X線 フォルダへコピー', tree[X + 'A/IM-0001-0001.jpg'] === 4 && tree[X + 'A/IM-0001-0002.jpg'] === 5 && tree[X + 'B/IM-0001-0001.jpg'] === 6, tree);
   check('全員に共通の上の階層(USB_XRAY/EXPORT/日付)は作らない', !Object.keys(tree).some((k) => /EXPORT|USB_XRAY|\/20261208\//.test(k)), tree);
   check('別の日の書き出しは別の症例へ', tree['20261120_テスト牧場_ミドリ_骨折/X線/IM-0001-0001.jpg'] === 3, tree);
   const res = await page.textContent('#importResult');
   check('結果に件数と「大きさ確認済み」', res.includes('コピー 3 件') && res.includes('コピー 1 件') && res.includes('大きさ確認済み'), res);
+  check('結果にコピー先の場所', res.includes('→ デスクトップ\\手術記録\\2026年度\\20261208_テスト牧場_サクラの2025_関節鏡\\X線'), res);
   const usbAfter = await page.evaluate(() => window.__tree('USB_XRAY'));
   check('USB の中身は消えていない', Object.keys(usbAfter).length === 6, usbAfter);
 
@@ -125,23 +147,23 @@ const { installOpfs, msg, visible, clickAndWait } = H;
   await page.evaluate(async () => TEST_HOOKS.loadSource(await window.__dir('USB_ARTH', false)));
   await page.check('.gDev[data-i="0"][value="関節鏡"]');
   await H.copyAndWait(page);
-  tree = await page.evaluate(() => window.__tree('OneDrive/手術記録/2026年度/20261208_テスト牧場_サクラの2025_関節鏡/関節鏡'));
+  tree = await page.evaluate(() => window.__tree('Desktop/手術記録/2026年度/20261208_テスト牧場_サクラの2025_関節鏡/関節鏡'));
   check('5MB の動画も大きさが一致してコピーされる', tree['20261208-_ABC_20261208_ARTHRO-_L-R_0001.MP4'] === 5 * 1024 * 1024 && tree['20261208-_ABC_20261208_ARTHRO-_L-R_0001.JPG'] === 2, tree);
 
   // 失敗するとき:コピー先の症例フォルダが消えていた
   await page.evaluate(async () => window.__write('USB_ARTH/20261210/20261210-_ABC_20261210_ARTHRO-_L-R_0001.JPG', [4]));
   await page.evaluate(async () => TEST_HOOKS.loadSource(await window.__dir('USB_ARTH', false)));
   await page.selectOption('.gCase[data-i="0"]', '2026年度/20270331_A-B牧場_X-Y_内視鏡-上部');
-  await page.evaluate(async () => (await window.__dir('OneDrive/手術記録/2026年度', false)).removeEntry('20270331_A-B牧場_X-Y_内視鏡-上部', { recursive: true }));
+  await page.evaluate(async () => (await window.__dir('Desktop/手術記録/2026年度', false)).removeEntry('20270331_A-B牧場_X-Y_内視鏡-上部', { recursive: true }));
   await H.copyAndWait(page);
   check('失敗したら分かる言葉で知らせる', (await msg(page)).includes('うまくいかなかったものがあります') && (await page.textContent('#importResult')).includes('症例フォルダが見つかりません'), await page.textContent('#importResult'));
   check('失敗した分は取り込み済みにしない(次にまた出る)', (await page.evaluate(() => TEST_HOOKS.state.groups.length)) === 1);
 
   // 記録ファイル
   const rec = await page.evaluate(async () => ({
-    imported: JSON.parse(await window.__read('OneDrive/手術記録/_ツールの記録/取り込み済み.json')),
-    devices: JSON.parse(await window.__read('OneDrive/手術記録/_ツールの記録/機器の覚え.json')),
-    cases: JSON.parse(await window.__read('OneDrive/手術記録/_ツールの記録/症例.json')),
+    imported: JSON.parse(await window.__read('Desktop/手術記録/_ツールの記録/取り込み済み.json')),
+    devices: JSON.parse(await window.__read('Desktop/手術記録/_ツールの記録/機器の覚え.json')),
+    cases: JSON.parse(await window.__read('Desktop/手術記録/_ツールの記録/症例.json')),
   }));
   check('取り込み済みの記録(6件)が手術記録フォルダに残る', Object.keys(rec.imported).length === 6, Object.keys(rec.imported).length);
   check('機器の覚えが残る', rec.devices['[語]-[数4]-[数4].jpg'] === 'X線' && rec.devices['[数8]-_[語]_[数8]_[語]-_[語]-[語]_[数4].mp4'] === '関節鏡', rec.devices);
@@ -160,7 +182,7 @@ const { installOpfs, msg, visible, clickAndWait } = H;
   check('別の選び方でも読める(日本語のフォルダ名)', st.length === 1 && st[0].n === 2 && st[0].caseKey.includes('20261208_テスト牧場'), st);
   await page.check('.gDev[data-i="0"][value="エコー"]');
   await H.copyAndWait(page);
-  tree = await page.evaluate(() => window.__tree('OneDrive/手術記録/2026年度/20261208_テスト牧場_サクラの2025_関節鏡/エコー'));
+  tree = await page.evaluate(() => window.__tree('Desktop/手術記録/2026年度/20261208_テスト牧場_サクラの2025_関節鏡/エコー'));
   check('別の選び方からもコピーできる', tree['000001.jpg'] === 1234 && tree['000002.jpg'] === 2345, tree);
 
   // --- 開き直し:前回のフォルダを覚えている ---
@@ -168,9 +190,39 @@ const { installOpfs, msg, visible, clickAndWait } = H;
   await page.reload();
   await installOpfs(page);
   await page.waitForFunction(() => !document.getElementById('vHome').hidden || !document.getElementById('vResume').hidden);
-  check('開き直すと前回のフォルダで始まる', await visible(page, 'vHome') && (await page.textContent('#rootName')) === '手術記録');
+  check('開き直すと前回のフォルダで始まる', await visible(page, 'vHome') && (await page.textContent('#rootName')) === 'デスクトップ\\手術記録', await page.textContent('#rootName'));
   check('開き直しても症例一覧が出る', (await page.textContent('#caseList')).includes('ミドリ'));
+  await page.waitForFunction(() => document.getElementById('mapTree').textContent.includes('いちばん新しい症例'));
+  mt = await mapText();
+  check('地図:いちばん新しい症例の機器フォルダ(X線・エコー・関節鏡)も見える', /20261208_テスト牧場_サクラの2025_関節鏡← いちばん新しい症例 ?📁 X線 ?📁 エコー ?📁 関節鏡/.test(mt) && mt.includes('2026年度← 症例 2 件'), mt);
   await page.screenshot({ path: path.join(work, 'tool_home.png'), fullPage: true });
+
+  // 地図はフォルダの中身をそのまま映す(前の版の控えフォルダ・自分で置いたファイルも出る)
+  await page.evaluate(async () => { await window.__write('Desktop/手術記録/台帳のバックアップ/手術記録台帳_20261209-120000.xlsx', [1]); await window.__write('Desktop/手術記録/メモ.txt', 'x'); await window.__write('Desktop/手術記録/~$手術記録台帳.xlsx', [1]); });
+  await page.click('#btnGoImport'); await page.click('#btnImportBack');
+  await page.waitForFunction(() => document.getElementById('mapTree').textContent.includes('メモ.txt'));
+  mt = await mapText();
+  check('地図:前の版の控えフォルダには「消してもかまいません」、自分のファイルも出る、Excel の印(~$)は出さない',
+    mt.includes('台帳のバックアップ← 前の版のツールが作った台帳の控え。消してもかまいません') && mt.includes('📄 メモ.txt') && !mt.includes('~$')
+    && mt.indexOf('_ツールの記録') < mt.indexOf('2026年度') && mt.indexOf('2026年度') < mt.indexOf('台帳のバックアップ') && mt.indexOf('台帳のバックアップ') < mt.indexOf('メモ.txt') && mt.indexOf('メモ.txt') < mt.indexOf('📗 手術記録台帳.xlsx'), mt);
+  await page.evaluate(async () => { await window.__rm('Desktop/手術記録/台帳のバックアップ'); await window.__rm('Desktop/手術記録/メモ.txt'); await window.__rm('Desktop/手術記録/~$手術記録台帳.xlsx'); });
+
+  // --- フォルダの選び方いろいろ ---
+  const pick = async (p) => { await page.evaluate(() => { document.getElementById('msg').textContent = ''; }); await page.evaluate(async (p) => TEST_HOOKS.afterPick(await window.__dir(p)), p); };
+  await page.click('#btnChangeRoot');
+  await pick('Desktop/手術記録/2026年度');
+  check('年度フォルダを選んだら止め、1つ上を選ぶよう案内', (await msg(page)).includes('その1つ上の「手術記録」フォルダを選んでください') && await visible(page, 'vSetup'), await msg(page));
+  await pick('Desktop/20260401-20270331');
+  check('古い年度フォルダを選んだら止める', (await msg(page)).includes('古い年度フォルダが選ばれました'), await msg(page));
+  await pick('Desktop');
+  check('もう手術記録があるデスクトップを選ぶと「中にある手術記録を使う」', (await page.textContent('#rootSentence')).includes('「デスクトップ」の中にある「手術記録」フォルダを使います'), await page.textContent('#rootSentence'));
+  await page.click('#btnMakeRoot');
+  await page.waitForFunction(() => !document.getElementById('vHome').hidden);
+  check('同じ手術記録フォルダが開く(作り直さない)', (await page.textContent('#rootName')) === 'デスクトップ\\手術記録' && (await page.textContent('#caseList')).includes('ミドリ'));
+  await page.click('#btnChangeRoot');
+  await pick('Desktop/手術記録');
+  await page.waitForFunction(() => !document.getElementById('vHome').hidden);
+  check('手術記録フォルダそのものを選んでもそのまま開く', (await page.textContent('#caseList')).includes('ミドリ') && !(await page.evaluate(async () => !!(await window.__dir('Desktop/手術記録/手術記録', false).catch(() => null)))));
 
   // --- 通信しない ---
   const blocked = await page.evaluate(() => fetch('https://example.com/').then(() => 'sent', () => 'blocked'));
@@ -190,6 +242,22 @@ const { installOpfs, msg, visible, clickAndWait } = H;
   await page.click('#btnGoImport');
   await page.evaluate(async () => { await window.__write('USB_XRAY/EXPORT/20261211/IM-0004-0001.jpg', [1]); await TEST_HOOKS.loadSource(await window.__dir('USB_XRAY', false)); });
   await page.screenshot({ path: path.join(work, 'tool_import.png'), fullPage: true });
+
+  // --- 手術記録フォルダを別の場所へ移した(前回の場所が見つからない) ---
+  const ctx3 = await browser.newContext();
+  const p3 = await ctx3.newPage();
+  await p3.goto(url); await installOpfs(p3);
+  await p3.evaluate(async () => { const r = await window.__dir('お試し/手術記録'); await window.__write('お試し/手術記録/_ツールの記録/症例.json', '{}'); await TEST_HOOKS.remember(r, 'お試し'); });
+  await p3.reload(); await installOpfs(p3);
+  await p3.waitForFunction(() => !document.getElementById('vResume').hidden || !document.getElementById('vHome').hidden);
+  check('開き直しの画面に前回の場所(親フォルダつき)', (await p3.textContent('#rootName')) === 'お試し\\手術記録' || (await p3.textContent('#resumeName')) === 'お試し\\手術記録', [await p3.textContent('#rootName'), await p3.textContent('#resumeName')]);
+  await p3.evaluate(async () => window.__rm('お試し'));
+  await p3.reload(); await installOpfs(p3);
+  await p3.waitForFunction(() => document.getElementById('msg').textContent.length > 0 || !document.getElementById('vHome').hidden, null, { timeout: 10000 });
+  check('前回のフォルダが見つからないときは、選び直しを案内する', await visible(p3, 'vResume') && (await msg(p3)).includes('前回の手術記録フォルダが見つかりません') && (await msg(p3)).includes('別のフォルダを選ぶ'), await msg(p3));
+  await p3.click('#btnResumeOther');
+  check('「別のフォルダを選ぶ」で最初の画面に戻る', await visible(p3, 'vSetup') && (await msg(p3)) === '');
+  await ctx3.close();
 
   await browser.close(); server.close();
   process.exit(finish());

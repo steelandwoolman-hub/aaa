@@ -65,7 +65,7 @@ const tmpFile = (label) => path.join(work, `${String(++n).padStart(2, '0')}_${la
     nTanto: '山田', nSurgeon: '山田', nAnesthetist: '佐藤', nAnesthesia: '吸入麻酔', nAge: '１', nSex: '牝', nWeight: '450', nSpecies: 'サラブレッド', nDisease: '右前 OCD',
     nBefore: '術前:跛行2/5\n<注意> & 鎮静',
   } });
-  check('B1-1 新しい症例で台帳を作った案内', r1.msg.includes('症例フォルダを作りました') && r1.msg.includes('台帳(手術記録台帳.xlsx)を作って'), r1.msg);
+  check('B1-1 新しい症例で台帳を作った案内', r1.msg.includes('症例フォルダを作りました') && r1.msg.includes('台帳(手術記録\\手術記録台帳.xlsx)を作って'), r1.msg);
   check('B1-2 年齢の単位は最初から「歳」', r1.pre.ageUnit === '歳', r1.pre);
   let f1 = await getLedger('first');
   let d1 = dump(f1);
@@ -84,14 +84,15 @@ const tmpFile = (label) => path.join(work, `${String(++n).padStart(2, '0')}_${la
   // ---- 2. 2件目:前回の値が入っている・下に足す・控えが残る ----
   const r2 = await newCase({ date: '2026-12-09', kubun: '検査', farm: 'C牧場', horse: 'ユキ', proc: '内視鏡', more: { nDisease: '喉頭片麻痺' } });
   check('B2-1 担当獣医は前回の値が最初から入る', r2.pre.tanto === '山田', r2.pre);
-  check('B2-2 「台帳に1行足しました」', r2.msg.includes('台帳に1行足しました'), r2.msg);
+  check('B2-2 「台帳(場所)に1行足しました」', r2.msg.includes('台帳(手術記録\\手術記録台帳.xlsx)に1行足しました'), r2.msg);
   const f2 = await getLedger('second'); const d2 = dump(f2);
   check('B2-3 3行目に No 2', val(d2, 3, 'No') === 2 && val(d2, 3, '区分') === '検査' && val(d2, 3, '名号') === 'ユキ' && val(d2, 3, '担当獣医') === '山田', row(d2, 3));
   check('B2-4 前からの行は1つも変わらない', sameOld(d1, d2).length === 0, sameOld(d1, d2));
   check('B2-5 フィルターの範囲が広がる', d2.autofilter === 'A1:T3', d2.autofilter);
-  let backups = Object.keys(await page.evaluate((R) => window.__tree(`${R}/台帳のバックアップ`), R));
+  let backups = Object.keys(await page.evaluate((R) => window.__tree(`${R}/_ツールの記録/台帳のバックアップ`), R));
   check('B2-6 書く前の台帳の控えが残る', backups.length === 1 && /^手術記録台帳_\d{8}-\d{6}\.xlsx$/.test(backups[0]), backups);
-  check('B2-7 控えは書く前の中身', Buffer.from(await page.evaluate((p) => window.__bytes(p), `${R}/台帳のバックアップ/${backups[0]}`)).equals(fs.readFileSync(f1)));
+  check('B2-8 控えは手術記録フォルダの中に散らからない(_ツールの記録の中)', !(await page.evaluate(async (R) => !!(await window.__dir(`${R}/台帳のバックアップ`, false).catch(() => null)), R)));
+  check('B2-7 控えは書く前の中身', Buffer.from(await page.evaluate((p) => window.__bytes(p), `${R}/_ツールの記録/台帳のバックアップ/${backups[0]}`)).equals(fs.readFileSync(f1)));
 
   // ---- 3. Excel で開いている(~$ の印がある)ときは書かない → 後で「台帳をそろえる」 ----
   await page.evaluate((R) => window.__write(`${R}/~$手術記録台帳.xlsx`, [1]), R);
@@ -105,7 +106,7 @@ const tmpFile = (label) => path.join(work, `${String(++n).padStart(2, '0')}_${la
   check('B3-4 閉じていなければ「そろえる」でも書かない', (await H.msg(page)).includes('Excel で開かれている') && (await ledgerBytes()) === before3, await H.msg(page));
   await page.evaluate((R) => window.__rm(`${R}/~$手術記録台帳.xlsx`), R);
   await H.clickAndWait(page, '#btnLedgerWrite');
-  check('B3-5 Excel を閉じた後は「そろえる」で書ける', (await H.msg(page)).includes('台帳に 1 行足しました'), await H.msg(page));
+  check('B3-5 Excel を閉じた後は「そろえる」で書ける', (await H.msg(page)).includes('手術記録台帳.xlsx)に 1 行足しました') && (await H.msg(page)).includes('手術記録\\_ツールの記録\\台帳のバックアップ'), await H.msg(page));
   const d3 = dump(await getLedger('after_lock'));
   check('B3-6 4行目にソラ', val(d3, 4, '名号') === 'ソラ' && val(d3, 4, 'No') === 3, row(d3, 4));
   await page.click('#btnLedgerBack');
@@ -116,7 +117,7 @@ const tmpFile = (label) => path.join(work, `${String(++n).padStart(2, '0')}_${la
   await putLedger(fUser); await reopen();
   const dU = dump(fUser);
   const r4 = await newCase({ date: '2026-12-11', farm: 'D牧場', horse: 'ミドリ', proc: '去勢', kubun: '処置', more: { nTanto: '田中', nWeight: '約500' } });
-  check('B4-1 手編集した台帳にも書ける', r4.msg.includes('台帳に1行足しました'), r4.msg);
+  check('B4-1 手編集した台帳にも書ける', r4.msg.includes('手術記録台帳.xlsx)に1行足しました'), r4.msg);
   const f4 = await getLedger('after_user_edit'); const d4 = dump(f4);
   check('B4-2 列を足しても、見出しの名前で正しい列に入る', val(d4, 5, '名号') === 'ミドリ' && val(d4, 5, '担当獣医') === '田中' && val(d4, 5, '区分') === '処置' && val(d4, 5, 'メモ') === undefined, row(d4, 5));
   check('B4-3 数にならない体重は文字のまま', val(d4, 5, '体重') === '約500', row(d4, 5));
@@ -206,14 +207,14 @@ const tmpFile = (label) => path.join(work, `${String(++n).padStart(2, '0')}_${la
   await page.evaluate(async (R) => {
     for (let m = 1; m <= 3; m++) for (let d = 1; d <= 15; d++) {
       const name = `手術記録台帳_2026${String(8 + m).padStart(2, '0')}${String(d).padStart(2, '0')}-0900${String(d).padStart(2, '0')}.xlsx`;
-      await window.__write(`${R}/台帳のバックアップ/${name}`, [1]);
+      await window.__write(`${R}/_ツールの記録/台帳のバックアップ/${name}`, [1]);
     }
-    await window.__write(`${R}/台帳のバックアップ/自分で残したメモ.xlsx`, [1]);
+    await window.__write(`${R}/_ツールの記録/台帳のバックアップ/自分で残したメモ.xlsx`, [1]);
   }, R);
-  const nBefore = Object.keys(await page.evaluate((R) => window.__tree(`${R}/台帳のバックアップ`), R)).length;
+  const nBefore = Object.keys(await page.evaluate((R) => window.__tree(`${R}/_ツールの記録/台帳のバックアップ`), R)).length;
   const long = 'あ'.repeat(40000);
   await page.evaluate(async (long) => { const c = TEST_HOOKS.state.cases.find((x) => x.horse === 'モモ'); const row = { ...TEST_HOOKS.ledger.ledgerRowOf(c), before: long }; return TEST_HOOKS.ledger.writeLedger([row]); }, long);
-  const left = Object.keys(await page.evaluate((R) => window.__tree(`${R}/台帳のバックアップ`), R));
+  const left = Object.keys(await page.evaluate((R) => window.__tree(`${R}/_ツールの記録/台帳のバックアップ`), R));
   const bk = left.filter((x) => x.startsWith('手術記録台帳_')).sort().reverse();
   const firsts = ['手術記録台帳_20260901-090001.xlsx', '手術記録台帳_20261001-090001.xlsx', '手術記録台帳_20261101-090001.xlsx'];
   check('B10-3 控えは新しい30個+各月の最初の1つだけ残す(自分で置いたファイルは消さない)', nBefore > 45 && bk.length > 30 && bk.slice(30).every((x) => firsts.includes(x))

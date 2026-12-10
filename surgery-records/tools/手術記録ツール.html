@@ -60,6 +60,13 @@
   #nMore summary { cursor: pointer; }
   .errtxt { color: var(--err); font-weight: bold; white-space: pre-wrap; }
   #ledgerBox { margin: 8px 0; }
+  #mapBox { border: 1px solid var(--line); border-radius: 10px; padding: 4px 14px; margin: 12px 0; }
+  #mapBox summary { cursor: pointer; font-weight: bold; }
+  .tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+  .tree ul { padding-left: 1.6em; border-left: 1px dotted #8c959f; margin-left: .55em; }
+  .tree li { margin: 1px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tree .note { color: var(--sub); font-size: .9rem; margin-left: .5em; }
+  .tree .hl { background: #fff8c5; border-radius: 4px; padding: 0 4px; font-weight: bold; }
 </style>
 </head>
 <body>
@@ -75,15 +82,20 @@
   <section id="vSetup" hidden>
     <h2>はじめに:手術記録フォルダを選ぶ</h2>
     <ol>
-      <li>「フォルダを選ぶ」を押して、OneDrive を選びます(すでに「手術記録」フォルダを作ってあれば、それを選びます)。<br>
+      <li>「フォルダを選ぶ」を押して、<strong>デスクトップ</strong>を選びます(デスクトップは OneDrive に同期されています)。<br>
+        すでに「手術記録」フォルダがあるときは、その「手術記録」フォルダを選びます。<br>
         <small>デスクトップの年度フォルダ(20260401-20270331 など)は選ばないでください。</small></li>
       <li>「ファイルの編集を許可しますか」と出たら「ファイルの編集を許可」を押します。</li>
     </ol>
     <button id="btnPickRoot" class="primary big">フォルダを選ぶ</button>
     <div id="rootChoice" hidden>
-      <p>選んだフォルダ「<strong id="pickedName"></strong>」の中に「手術記録」フォルダを作って使いますか?</p>
-      <button id="btnMakeRoot" class="primary">「手術記録」を作って使う</button>
-      <button id="btnUseRoot">選んだフォルダをそのまま使う</button>
+      <p id="rootSentence"></p>
+      <p class="preview">症例:<code id="rootPreviewCase"></code><br>一覧(Excel):<code id="rootPreviewLedger"></code></p>
+      <button id="btnMakeRoot" class="primary">この場所で始める</button>
+      <details><summary>ほかの選び方</summary>
+        <p><small>「手術記録」フォルダを作らずに、選んだフォルダの中に年度フォルダと台帳を直接置きます。ふつうは使いません。</small></p>
+        <button id="btnUseRoot">選んだフォルダをそのまま使う</button>
+      </details>
     </div>
   </section>
 
@@ -102,6 +114,7 @@
       <button id="btnGoNew" class="big">新しい症例</button>
     </div>
     <div id="ledgerBox"></div>
+    <details id="mapBox" open><summary>保存場所(エクスプローラーで探すとき)</summary><div id="mapTree"></div></details>
     <h2>最近の症例</h2>
     <div id="caseList"></div>
   </section>
@@ -177,9 +190,10 @@
 <script>
 'use strict';
 // ===================== 設定 =====================
-const TOOL_VERSION = '0.2';
+const TOOL_VERSION = '0.3';
 const ROOT_NAME = '手術記録';
 const REC_DIR = '_ツールの記録';              // 手術記録フォルダの中に作る記録用フォルダ
+const PLACE_NAMES = { Desktop: 'デスクトップ', Documents: 'ドキュメント', Pictures: 'ピクチャ' };   // エクスプローラーでの呼び名
 const REC_IMPORTED = '取り込み済み.json';     // 取り込んだファイルの一覧(2回目は表示しない)
 const REC_DEVICES = '機器の覚え.json';        // ファイル名の形 → 機器
 const REC_CASES = '症例.json';                // 症例の区分など
@@ -302,7 +316,7 @@ async function writeJson(dir, name, obj) {
 const saveRec = (name, obj) => writeJson(S.recDir, name, obj);
 
 // ===================== 状態 =====================
-const S = { root: null, recDir: null, rec: null, cases: [], picked: null, entries: [], groups: [], skipped: 0, skipMarked: 0, newReturn: null, busy: false, warnings: [], ledger: { exists: false, L: null, error: '' }, pending: [] };
+const S = { root: null, rootParent: '', recDir: null, rec: null, cases: [], picked: null, entries: [], groups: [], skipped: 0, skipMarked: 0, newReturn: null, busy: false, warnings: [], ledger: { exists: false, L: null, error: '' }, pending: [] };
 
 // ===================== 起動・フォルダの選択 =====================
 async function start() {
@@ -310,10 +324,10 @@ async function start() {
     show('vSetup'); $('btnPickRoot').disabled = true;
     return say('このブラウザでは使えません。Microsoft Edge か Google Chrome で開いてください。', 'err');
   }
-  let h = null;
-  try { h = await idbGet('root'); } catch (_) { /* 初回 */ }
+  let h = null; let parent = '';
+  try { h = await idbGet('root'); if (h) parent = (await idbGet('rootParent')) || ''; } catch (_) { /* 初回 */ }
   if (h) {
-    $('resumeName').textContent = h.name;
+    $('resumeName').textContent = parent ? `${placeName(parent)}\\${placeName(h.name)}` : placeName(h.name);
     let p = 'prompt';
     try { p = await h.queryPermission({ mode: 'readwrite' }); } catch (_) { /* 確認できない */ }
     if (p === 'granted') return openRoot(h);
@@ -324,13 +338,27 @@ async function start() {
 async function pickRoot() {
   let h;
   try { h = await window.showDirectoryPicker({ id: 'root', mode: 'readwrite' }); } catch (e) { if (e.name === 'AbortError') return; throw e; }
-  if (/^\d{8}\D\d{8}$/.test(h.name)) return say('年度フォルダが選ばれました。その外(OneDrive など)を選んでください。', 'err');
-  if (h.name === ROOT_NAME) return useRoot(h);
-  S.picked = h; $('pickedName').textContent = h.name; $('rootChoice').hidden = false;
+  await afterPick(h);
 }
-async function useRoot(h) { await idbSet('root', h); await openRoot(h); }
+const hasDir = async (d, name) => { try { await d.getDirectoryHandle(name); return true; } catch (_) { return false; } };
+// 選んだフォルダを見て、どこを手術記録フォルダにするか決める(作る前に、できあがる場所を見せる)
+async function afterPick(h) {
+  $('rootChoice').hidden = true;
+  if (/^\d{8}\D\d{8}$/.test(h.name)) return say('古い年度フォルダが選ばれました。その外(デスクトップなど)を選んでください。', 'err');
+  if (FY_RE.test(h.name)) return say(`「${h.name}」フォルダが選ばれました。その1つ上の「${ROOT_NAME}」フォルダを選んでください。`, 'err');
+  if (h.name === ROOT_NAME || await hasDir(h, REC_DIR)) return useRoot(h);   // すでに手術記録フォルダ
+  S.picked = h;
+  const exists = await hasDir(h, ROOT_NAME); const base = `${placeName(h.name)}\\${ROOT_NAME}`;
+  $('rootSentence').textContent = exists ? `「${placeName(h.name)}」の中にある「${ROOT_NAME}」フォルダを使います。` : `「${placeName(h.name)}」の中に「${ROOT_NAME}」フォルダを作って使います。できあがる場所は次のとおりです。`;
+  $('rootPreviewCase').textContent = `${base}\\${fyOf(todayISO())}\\${caseFolderName(todayISO(), '牧場名', '名号', '手術名')}`;
+  $('rootPreviewLedger').textContent = `${base}\\${LEDGER_NAME}`;
+  $('rootChoice').hidden = false; say('');
+}
+async function useRoot(h, parent = '') { await idbSet('root', h); await idbSet('rootParent', parent); await openRoot(h); }
+const MISSING_ROOT_MSG = '前回の手術記録フォルダが見つかりません(フォルダを移したか、名前を変えた可能性があります)。\n下の「別のフォルダを選ぶ」を押して、手術記録フォルダを選び直してください。';
 async function openRoot(h) {
   S.root = h; S.warnings = [];
+  try { S.rootParent = (await idbGet('rootParent')) || ''; } catch (_) { S.rootParent = ''; }
   try {
     S.recDir = await h.getDirectoryHandle(REC_DIR, { create: true });
     S.rec = {
@@ -341,15 +369,25 @@ async function openRoot(h) {
     await scanCases();
     await refreshLedger();   // 台帳が読めなくても開く(ホームに理由を出す)
   } catch (e) {
-    S.root = null;
-    show('vResume'); $('resumeName').textContent = h.name;
+    $('resumeName').textContent = rootPath(); S.root = null;
+    show('vResume');
+    if (e.name === 'NotFoundError') return say(MISSING_ROOT_MSG, 'err');
     return say(`手術記録フォルダの記録を読めませんでした(${e.message || e.name})。\n` +
       'OneDrive で「手術記録」フォルダを右クリック →「このデバイス上に常に保持する」を選んでから、もう一度開いてください。', 'err');
   }
-  $('rootName').textContent = h.name; $('rootBar').hidden = false;
+  $('rootName').textContent = rootPath(); $('rootBar').hidden = false;
   renderHome(); show('vHome');
   say(S.warnings.join('\n'), S.warnings.length ? 'err' : '');
 }
+
+// ===================== 場所の表し方 =====================
+const placeName = (n) => PLACE_NAMES[n] || n;
+// 手術記録フォルダの場所(選んだ親フォルダが分かれば「デスクトップ\手術記録」)
+function rootPath() {
+  if (!S.root) return ROOT_NAME;
+  return S.rootParent ? `${placeName(S.rootParent)}\\${S.root.name}` : placeName(S.root.name);
+}
+const inRoot = (...segs) => [rootPath(), ...segs].join('\\');
 
 // ===================== 症例の一覧 =====================
 async function scanCases() {
@@ -387,8 +425,39 @@ function fillDatalists() {
 function caseLabel(c) {
   return c.date ? `${compactToISO(c.date)} ${c.farm} ${c.horse} ${c.proc}(${c.fy})` : `${c.name}(${c.fy})`;
 }
+// ホームの「保存場所」:エクスプローラーと同じ並び(フォルダが先、名前順)で、手術記録フォルダの中身を実際の名前で出す
+let mapSeq = 0;
+const byName = new Intl.Collator('ja', { numeric: true }).compare;   // 記号 → 数字 → 英字 → かな・漢字(エクスプローラーに近い)
+async function listDir(d) {
+  const dirs = []; const files = [];
+  for await (const [n, h] of d.entries()) if (!SKIP_RE.test(n)) (h.kind === 'directory' ? dirs : files).push(n);
+  return { dirs: dirs.sort(byName), files: files.sort(byName) };
+}
+async function renderMap() {
+  const seq = ++mapSeq; if (!S.root) return;
+  const li = (name, note, opt = {}) => `<li${opt.hl ? ' class="hl"' : ''}>${opt.file ? (/\.xlsx?$/i.test(name) ? '📗' : '📄') : '📁'} ${opt.bold ? `<strong>${esc(name)}</strong>` : esc(name)}${note ? `<span class="note">← ${esc(note)}</span>` : ''}${opt.kids ? `<ul>${opt.kids}</ul>` : ''}</li>`;
+  const top = await listDir(S.root);
+  const latest = S.cases[0];
+  let devs = [];
+  if (latest) { try { devs = (await listDir(await (await S.root.getDirectoryHandle(latest.fy)).getDirectoryHandle(latest.name))).dirs; } catch (_) { /* 見えなくても地図は出す */ } }
+  const count = (fy) => S.cases.filter((c) => c.fy === fy).length;
+  const dirItem = (n) => {
+    if (n === REC_DIR) return li(n, 'ツールが使います。さわらないでください');
+    if (n === LEDGER_BACKUP_DIR) return li(n, '前の版のツールが作った台帳の控え。消してもかまいません');
+    if (!FY_RE.test(n)) return li(n, '');
+    return li(n, `症例 ${count(n)} 件`, { kids: latest && latest.fy === n ? li(latest.name, 'いちばん新しい症例', { kids: devs.map((d) => li(d, '')).join('') }) : '' });
+  };
+  let inside = top.dirs.map(dirItem).join('');
+  if (!top.dirs.some((n) => FY_RE.test(n))) inside += '<li><span class="note">(年度フォルダは、症例を作るとできます)</span></li>';
+  inside += top.files.map((n) => (n === LEDGER_NAME ? li(n, 'Excel の一覧(全年度で1つ)。ここを開きます', { file: true, hl: true }) : li(n, '', { file: true }))).join('');
+  if (!top.files.includes(LEDGER_NAME)) inside += li(LEDGER_NAME, 'Excel の一覧。まだありません(症例を作るとできます)', { file: true });
+  let html = li(placeName(S.root.name), 'ツールで選んだフォルダ', { bold: true, kids: inside });
+  if (S.rootParent) html = li(placeName(S.rootParent), '', { kids: html });
+  if (seq === mapSeq) $('mapTree').innerHTML = `<ul class="tree">${html}</ul>`;
+}
 function renderHome() {
   renderLedgerBox();
+  renderMap().catch(() => { $('mapTree').textContent = ''; });
   if (!S.cases.length) {
     $('caseList').innerHTML = '<p>まだ症例がありません。「新しい症例」か「USB から取り込む」から始めてください。</p>';
     return;
@@ -431,7 +500,7 @@ function formValues() {
 }
 function updatePreview() {
   const v = formValues();
-  $('nPreview').textContent = v.iso ? `${fyOf(v.iso)}\\${caseFolderName(v.iso, v.farm || '(牧場名)', v.horse || '(名号)', v.proc || '(手術・検査名)')}` : '-';
+  $('nPreview').textContent = v.iso ? inRoot(fyOf(v.iso), caseFolderName(v.iso, v.farm || '(牧場名)', v.horse || '(名号)', v.proc || '(手術・検査名)')) : '-';
 }
 async function createCase(ev) {
   ev.preventDefault();
@@ -442,7 +511,7 @@ async function createCase(ev) {
   const fyH = await S.root.getDirectoryHandle(fy, { create: true });
   let exists = true;
   try { await fyH.getDirectoryHandle(name); } catch (e) { if (e.name === 'NotFoundError') exists = false; else if (e.name !== 'TypeMismatchError') throw e; }
-  if (exists) return say(`同じ名前の症例がすでにあります:${fy}\\${name}`, 'err');
+  if (exists) return say(`同じ名前の症例がすでにあります:${inRoot(fy, name)}`, 'err');
   await fyH.getDirectoryHandle(name, { create: true });
   S.rec.cases[`${fy}/${name}`] = { kubun: v.kubun, created: new Date().toISOString(), detail: detailValues() };
   await saveRec(REC_CASES, S.rec.cases);
@@ -452,12 +521,12 @@ async function createCase(ev) {
   let lmsg = ''; let lerr = false;
   try {
     const r = await writeLedger([ledgerRowOf(S.cases.find((c) => c.key === key))]);
-    if (r.added) lmsg = r.created ? `台帳(${LEDGER_NAME})を作って、1行目を書きました。` : '台帳に1行足しました。';
+    if (r.added) lmsg = r.created ? `台帳(${inRoot(LEDGER_NAME)})を作って、1行目を書きました。` : `台帳(${inRoot(LEDGER_NAME)})に1行足しました。`;
   } catch (e) { lmsg = ledgerErrText(e); lerr = true; }
   await refreshLedger();
   if (S.newReturn) { const cb = S.newReturn; S.newReturn = null; cb(key); }
   else { renderHome(); show('vHome'); }
-  say(`症例フォルダを作りました:${fy}\\${name}${lmsg ? '\n' + lmsg : ''}`, lerr ? 'err' : 'ok');
+  say(`症例フォルダを作りました:${inRoot(fy, name)}${lmsg ? '\n' + lmsg : ''}`, lerr ? 'err' : 'ok');
 }
 
 // ===================== 取り込み:USB を読む =====================
@@ -753,7 +822,7 @@ async function doCopy() {
     say('記録の保存中にエラーが出ました:' + errText(e), 'err');
   } finally { S.busy = false; setBusy(false); $('progress').hidden = true; }
   $('importResult').innerHTML = results.map(({ j, r, fy, name }) => `<div class="result${r.errors.length ? ' bad' : ''}">
-    <strong>${esc(j.g.date)} の書き出し → ${esc(fy)}\\${esc(name)}\\${esc(j.g.device)}</strong><br>
+    <strong>${esc(j.g.date)} の書き出し → ${esc(inRoot(fy, name, j.g.device))}</strong><br>
     コピー ${r.copied} 件(${fmtBytes(r.bytes)}、大きさ確認済み)${r.same ? `/すでにあった ${r.same} 件(中身も同じ)` : ''}${r.renamed ? `/同じ名前で中身が違うものがあったので名前を変えて保存 ${r.renamed} 件` : ''}
     ${r.errors.length ? `<br>うまくいかなかったもの ${r.errors.length} 件:${r.errors.slice(0, 5).map((x) => esc(`${x.rel} … ${x.msg}`)).join('<br>')}` : ''}
   </div>`).join('');
@@ -771,7 +840,7 @@ function setBusy(on) {
 // 書く前に控え(台帳のバックアップ)を残し、書いた後に読み直して突き合わせる。合わなければ控えに戻す。
 const LEDGER_NAME = '手術記録台帳.xlsx';
 const LEDGER_SHEET = '症例一覧';
-const LEDGER_BACKUP_DIR = '台帳のバックアップ';
+const LEDGER_BACKUP_DIR = '台帳のバックアップ';   // _ツールの記録 の中に作る(手術記録フォルダの中を見やすくするため)
 const LEDGER_HEADER_SEARCH_ROWS = 10;       // 見出しを探す行数
 const LEDGER_COLS = [
   { key: 'no', h: 'No', w: 6 }, { key: 'date', h: '年月日', w: 12 }, { key: 'kubun', h: '区分', w: 6 },
@@ -1197,7 +1266,7 @@ async function writeLedger(rows) {
   const check = verifyLedger(base, await parseLedger(bytes), todo);
   if (check) throw new LedgerError('verify', `書く前の確認で食い違いが出ました(${check})`);
   let bd = null;
-  if (old) { bd = await S.root.getDirectoryHandle(LEDGER_BACKUP_DIR, { create: true }); await writeBytes(bd, await backupName(bd), old); }
+  if (old) { bd = await S.recDir.getDirectoryHandle(LEDGER_BACKUP_DIR, { create: true }); await writeBytes(bd, await backupName(bd), old); }
   await writeBytes(S.root, LEDGER_NAME, bytes);
   // 書いたファイルを読み直して、もう一度突き合わせる。合わなければ書く前に戻す
   let problem = '';
@@ -1235,7 +1304,7 @@ async function refreshLedger() {
 function ledgerErrText(e) {
   switch (e && e.kind) {
     case 'locked': return '台帳(手術記録台帳.xlsx)が Excel で開かれているので、台帳にはまだ書いていません。Excel で台帳を閉じてから、ホームの「台帳をそろえる」を押してください。\n(Excel を閉じてもこの表示が続くときは、Excel で台帳を一度開いて、閉じ直してください)';
-    case 'broken': return `台帳(手術記録台帳.xlsx)を読めないので、台帳には書いていません(${e.message})。Excel で開けるか確かめてください。開けないときは「${LEDGER_BACKUP_DIR}」フォルダのいちばん新しいものを、手術記録フォルダに「${LEDGER_NAME}」という名前で置き直してください。`;
+    case 'broken': return `台帳(${inRoot(LEDGER_NAME)})を読めないので、台帳には書いていません(${e.message})。Excel で開けるか確かめてください。開けないときは「${inRoot(REC_DIR, LEDGER_BACKUP_DIR)}」フォルダのいちばん新しいものを、「${rootPath()}」フォルダに「${LEDGER_NAME}」という名前で置き直してください。`;
     case 'header': return '台帳の見出し(上から10行の中の「年月日」と「名号」)が見つからないので、台帳には書いていません。見出しを元に戻してから「台帳をそろえる」を押してください。';
     case 'format': return `この台帳には書き込めません(${e.message})。この文を Claude に伝えてください。`;
     case 'verify': return `${e.message}。台帳は書く前のままです。この文を Claude に伝えてください。`;
@@ -1247,8 +1316,8 @@ function renderLedgerBox() {
   const box = $('ledgerBox'); const n = S.cases.length ? pendingCases().length : 0;
   const btn = n ? ` <button id="btnGoLedger" class="link">台帳をそろえる(${n} 件)</button>` : '';
   if (S.ledger.error) box.innerHTML = `<p class="errtxt">${esc(S.ledger.error)}</p>`;
-  else if (!S.ledger.exists) box.innerHTML = `<p>台帳(${esc(LEDGER_NAME)})はまだありません。症例を作ると自動で作ります。${btn}</p>`;
-  else box.innerHTML = `<p>台帳:${esc(LEDGER_NAME)}(症例 ${S.ledger.L.dataRows.length} 行)。${n ? `台帳に入っていない症例が ${n} 件あります。` : 'すべての症例が台帳に入っています。'}${btn}</p>`;
+  else if (!S.ledger.exists) box.innerHTML = `<p>台帳(${esc(inRoot(LEDGER_NAME))})はまだありません。症例を作ると自動で作ります。${btn}</p>`;
+  else box.innerHTML = `<p>台帳:${esc(inRoot(LEDGER_NAME))}(症例 ${S.ledger.L.dataRows.length} 行)。${n ? `台帳に入っていない症例が ${n} 件あります。` : 'すべての症例が台帳に入っています。'}${btn}</p>`;
 }
 // ---- 「台帳をそろえる」画面 ----
 function openLedger() {
@@ -1273,8 +1342,8 @@ async function doLedgerWrite() {
     await refreshLedger(); renderHome();
     S.pending = pendingCases().map((c) => ({ c, checked: true })); renderLedgerList();
     const skipped = rows.length > r.added ? `(${rows.length - r.added} 件はすでに台帳にありました)` : '';
-    say(r.created ? `台帳(${LEDGER_NAME})を作って、${r.added} 行書きました${skipped}。`
-      : `台帳に ${r.added} 行足しました${skipped}。前からある行は変えていません。書く前の台帳は「${LEDGER_BACKUP_DIR}」に残しています。`, 'ok');
+    say(r.created ? `台帳(${inRoot(LEDGER_NAME)})を作って、${r.added} 行書きました${skipped}。`
+      : `台帳(${inRoot(LEDGER_NAME)})に ${r.added} 行足しました${skipped}。前からある行は変えていません。書く前の台帳は「${inRoot(REC_DIR, LEDGER_BACKUP_DIR)}」に残しています。`, 'ok');
   } catch (e) {
     await refreshLedger().catch(() => {});
     say(ledgerErrText(e), 'err');
@@ -1288,16 +1357,17 @@ function guard(fn) {
   };
 }
 $('btnPickRoot').addEventListener('click', guard(pickRoot));
-$('btnMakeRoot').addEventListener('click', guard(async () => useRoot(await S.picked.getDirectoryHandle(ROOT_NAME, { create: true }))));
+$('btnMakeRoot').addEventListener('click', guard(async () => useRoot(await S.picked.getDirectoryHandle(ROOT_NAME, { create: true }), S.picked.name)));
 $('btnUseRoot').addEventListener('click', guard(async () => useRoot(S.picked)));
 $('btnResume').addEventListener('click', guard(async () => {
   const h = await idbGet('root');
   if (!h) return show('vSetup');
-  const p = await h.requestPermission({ mode: 'readwrite' });
+  let p;
+  try { p = await h.requestPermission({ mode: 'readwrite' }); } catch (e) { if (e.name === 'NotFoundError') return say(MISSING_ROOT_MSG, 'err'); throw e; }
   if (p === 'granted') return openRoot(h);
   say('許可されませんでした。もう一度押して「許可」を選んでください。', 'err');
 }));
-$('btnResumeOther').addEventListener('click', () => { $('rootChoice').hidden = true; show('vSetup'); });
+$('btnResumeOther').addEventListener('click', () => { $('rootChoice').hidden = true; show('vSetup'); say(''); });
 $('btnChangeRoot').addEventListener('click', () => { if (S.busy) return; $('rootChoice').hidden = true; show('vSetup'); });
 $('btnGoNew').addEventListener('click', () => openNew());
 $('btnGoImport').addEventListener('click', () => { S.groups = []; S.entries = []; renderGroups(); $('importResult').innerHTML = ''; show('vImport'); say(''); });
@@ -1345,7 +1415,8 @@ window.addEventListener('unhandledrejection', (ev) => say('エラーが出まし
 // 自動テスト用の入口(画面からは使わない)
 window.TEST_HOOKS = {
   useRoot: (h) => openRoot(h),
-  remember: (h) => idbSet('root', h),
+  remember: async (h, parent = '') => { await idbSet('root', h); await idbSet('rootParent', parent); },
+  afterPick: (h) => afterPick(h),
   loadSource: (h) => loadFromHandle(h),
   state: S, fyOf, cleanPart, caseFolderName, sigOf, dateOf,
   ledger: { parseLedger, createLedgerBytes, appendLedgerRows, writeLedger, verifyLedger, zipRead, ledgerRowOf, refreshLedger, isoToSerial, NAME: LEDGER_NAME, flags: TEST_FLAGS },
