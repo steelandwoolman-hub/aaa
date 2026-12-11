@@ -94,17 +94,19 @@ const tmpFile = (label) => path.join(work, `${String(++n).padStart(2, '0')}_${la
   check('B2-8 控えは手術記録フォルダの中に散らからない(_ツールの記録の中)', !(await page.evaluate(async (R) => !!(await window.__dir(`${R}/台帳のバックアップ`, false).catch(() => null)), R)));
   check('B2-7 控えは書く前の中身', Buffer.from(await page.evaluate((p) => window.__bytes(p), `${R}/_ツールの記録/台帳のバックアップ/${backups[0]}`)).equals(fs.readFileSync(f1)));
 
-  // ---- 3. Excel で開いている(~$ の印がある)ときは書かない → 後で「台帳をそろえる」 ----
-  await page.evaluate((R) => window.__write(`${R}/~$手術記録台帳.xlsx`, [1]), R);
+  // ---- 3. Excel で開いているときは書けない → 後で「台帳をそろえる」 ----
+  // 本物の PC:Excel は「~$手術記録台帳.xlsx」の印を作り、台帳をつかんで離さない。Edge は印を見られない(「~」で始まる名前は使えない)
+  const LOCKMSG = 'Excel で台帳を開いているときに起きます';
+  await page.evaluate(async (R) => { await window.__write(`${R}/~$手術記録台帳.xlsx`, [1]); await window.__lock(`${R}/手術記録台帳.xlsx`); }, R);
   const before3 = await ledgerBytes();
   const r3 = await newCase({ date: '2026-12-10', farm: 'C牧場', horse: 'ソラ', proc: '骨折' });
-  check('B3-1 Excel で開いているときは台帳に書かず、理由と次の手を知らせる', r3.msg.includes('症例フォルダを作りました') && r3.msg.includes('Excel で開かれている') && r3.msg.includes('台帳をそろえる'), r3.msg);
+  check('B3-1 Excel で開いているときは台帳に書けず、理由と次の手を知らせる(「Name is not allowed」は出ない)', r3.msg.includes('症例フォルダを作りました') && r3.msg.includes(LOCKMSG) && r3.msg.includes('台帳をそろえる') && !r3.msg.includes('Name is not allowed'), r3.msg);
   check('B3-2 台帳は1バイトも変わらない', (await ledgerBytes()) === before3);
   check('B3-3 ホームに「台帳に入っていない症例が 1 件」', (await page.textContent('#ledgerBox')).includes('台帳に入っていない症例が 1 件'), await page.textContent('#ledgerBox'));
   await page.click('#btnGoLedger');
   await H.clickAndWait(page, '#btnLedgerWrite');
-  check('B3-4 閉じていなければ「そろえる」でも書かない', (await H.msg(page)).includes('Excel で開かれている') && (await ledgerBytes()) === before3, await H.msg(page));
-  await page.evaluate((R) => window.__rm(`${R}/~$手術記録台帳.xlsx`), R);
+  check('B3-4 閉じていなければ「そろえる」でも書かない', (await H.msg(page)).includes(LOCKMSG) && (await ledgerBytes()) === before3, await H.msg(page));
+  await page.evaluate(() => window.__unlock());   // Excel を閉じた。印のファイルは残ることがある(見えないので関係ない)
   await H.clickAndWait(page, '#btnLedgerWrite');
   check('B3-5 Excel を閉じた後は「そろえる」で書ける', (await H.msg(page)).includes('手術記録台帳.xlsx)に 1 行足しました') && (await H.msg(page)).includes('手術記録\\_ツールの記録\\台帳のバックアップ'), await H.msg(page));
   const d3 = dump(await getLedger('after_lock'));

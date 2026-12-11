@@ -156,6 +156,41 @@ const SORA = '2026年度/20261205_C牧場_ソラ_骨折';
   await page.waitForFunction(() => document.getElementById('msg').textContent.length > 0);
   check('9-3 別の選び方でも、名前だけ似ているフォルダは止めない', (await groups()).length === 1, await H.msg(page));
 
+  // ---- 10. 本物のディスクの名前の決まり(Edge は「~」で始まる名前・.exe などを扱わない) ----
+  // X線の書き出しには見るためのプログラム(.exe)が、書類のそばには Office の一時ファイル(~$…)があることが多い
+  await page.evaluate(async () => {
+    await window.__write('USB10/20261208/IM-0001-0001.jpg', [7, 7, 7]);
+    await window.__write('USB10/viewer.exe', [1]); await window.__write('USB10/~$所見.docx', [1]);
+  });
+  await page.evaluate(() => { document.getElementById('msg').textContent = ''; });
+  await load('USB10');
+  g = await groups();
+  check('10-1 プログラムや「~$」の一時ファイルがあっても取り込みは止まらない(画像だけが出る)', g.length === 1 && g[0].n === 1 && !(await H.msg(page)).includes('Name is not allowed'), { g, msg: await H.msg(page) });
+  await page.evaluate(async (R) => TEST_HOOKS.useRoot(await window.__dir(R, false)), R);
+  await page.click('#btnGoNew');
+  await page.fill('#nDate', '2026-12-09'); await page.fill('#nFarm', 'A牧場'); await page.fill('#nHorse', 'ハナ​'); await page.fill('#nProc', '関節鏡~');
+  await H.clickAndWait(page, '#btnCreate');
+  const t10 = await page.evaluate((R) => window.__tree(`${R}/2026年度`), R);
+  const made10 = Object.keys(await page.evaluate(async (R) => { const o = {}; for await (const [n] of (await window.__dir(`${R}/2026年度`, false)).entries()) o[n] = 1; return o; }, R));
+  check('10-2 名前に見えない文字・端の「~」があっても、使える名前で症例フォルダを作る', made10.includes('20261209_A牧場_ハナ_関節鏡') && (await H.msg(page)).includes('症例フォルダを作りました'), { made: made10.filter((n) => n.startsWith('20261209')), msg: await H.msg(page), n: Object.keys(t10).length });
+
+  // ---- 11. 先生の PC の形(2026-12-11):最初の版で「2026年度」を手術記録フォルダに選んでいた。台帳はまだない ----
+  // ツールは覚えたフォルダを開き直すので、v0.3 で足した「年度フォルダは選べない」の確かめを通らない
+  const R11 = 'Desk11/2026年度';
+  await page.evaluate(async (R) => {
+    await window.__dir(`${R}/_ツールの記録`);
+    await window.__dir(`${R}/2026年度/20261210_E牧場_テスト1_関節鏡`); await window.__dir(`${R}/2026年度/20261211_F牧場_テスト2_関節鏡`);
+    const r = await window.__dir(R); await TEST_HOOKS.remember(r); await TEST_HOOKS.useRoot(r);
+  }, R11);
+  const warn11 = await page.evaluate(() => { const w = document.getElementById('rootWarn'); return !w || w.hidden ? '' : w.textContent; });
+  check('11-1 年度フォルダが手術記録フォルダになっていると知らせ、直し方を書く', warn11.includes('「2026年度」フォルダが選ばれています') && warn11.includes('名前を「手術記録」に変える'), warn11);
+  await page.click('#btnGoLedger');
+  await H.clickAndWait(page, '#btnLedgerWrite');
+  const t11 = await page.evaluate((R) => window.__tree(R), R11);
+  check('11-2 「台帳をそろえる」で台帳を作って2行書ける(「Name is not allowed」で止まらない)', /2 行(書き|足し)ました/.test(await H.msg(page)) && t11['手術記録台帳.xlsx'] > 0, { msg: await H.msg(page), files: Object.keys(t11) });
+  await page.evaluate(async () => { const r = await window.__dir('OneDrive/手術記録', false); await TEST_HOOKS.useRoot(r); });
+  check('11-3 正しい手術記録フォルダでは知らせない', await page.evaluate(() => { const w = document.getElementById('rootWarn'); return !!w && w.hidden; }));
+
   check('画面にエラーが出ていない', errors.length === 0, errors);
   await browser.close(); server.close();
   process.exit(finish());

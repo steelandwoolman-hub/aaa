@@ -325,18 +325,18 @@ function fingerprint(dir) {
     && (await counts()).startsWith('コピーできる 1 件・要確認 0 件・コピー済み 16 件・移さない 1 件'), await counts());
   check('M7-3 続きからの案内', (await H.msg(page)).includes('18 件の症例フォルダを読みました'), await H.msg(page));
   check('M7-4 選んだ機器も覚えている', await page.evaluate(() => !document.querySelector('#migDevs tr.need')));
-  await page.evaluate((p) => window.__write(p, 'lock'), `${R}/~$手術記録台帳.xlsx`);
+  await page.evaluate(async (R) => { await window.__write(`${R}/~$手術記録台帳.xlsx`, 'lock'); await window.__lock(`${R}/手術記録台帳.xlsx`); }, R);   // Excel で台帳を開いている
   const before7 = await ledgerBytes();
   await copy();
   L = await M();
   const msg7 = await H.msg(page); const res7 = await page.textContent('#migResult');
   check('M7-5 残りの1件をコピー(前に入った4つは「すでにあった」で二重にしない)', byOld(L, '20260410 ミドリ 去勢 北野ファーム').done && res7.includes('コピーして突き合わせました:1 件') && res7.includes('エコー 5/すでにあった 4'), res7);
-  check('M7-6 台帳が Excel で開いているときは書かず、あとで「台帳をそろえる」と案内', msg7.includes('Excel で開かれているので') && msg7.includes('台帳をそろえる') && await msgClass() === 'err' && (await ledgerBytes()) === before7, msg7);
+  check('M7-6 台帳が Excel で開いているときは書かず、あとで「台帳をそろえる」と案内', msg7.includes('Excel で台帳を開いているときに起きます') && msg7.includes('台帳をそろえる') && await msgClass() === 'err' && (await ledgerBytes()) === before7, msg7);
   fyTree = await page.evaluate((p) => window.__shaTree(p), FY);
   check('M7-7 ミドリは4つそろい、中身も同じ', [1, 2, 3, 4].every((i) => fyTree[`20260410_北野ファーム_ミドリ_去勢/エコー/00000${i}.jpg`] === diskSha(`20260410 ミドリ 去勢 北野ファーム/検査1/00000${i}.jpg`)));
   const dev7 = await page.evaluate(async (R) => JSON.parse(await window.__read(`${R}/_ツールの記録/機器の覚え.json`)), R);
   check('M7-8 ミドリのエコーも覚える(次の USB 取り込みでも使う)', dev7['[数6].jpg'] === 'エコー', dev7);
-  await page.evaluate((p) => window.__rm(p), `${R}/~$手術記録台帳.xlsx`);
+  await page.evaluate(() => window.__unlock());
   await page.click('#btnMigBack');
   await page.click('#btnGoLedger');
   const pend = await page.evaluate(() => TEST_HOOKS.state.pending.map((x) => x.c.horse));

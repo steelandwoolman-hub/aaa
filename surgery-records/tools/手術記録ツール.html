@@ -135,6 +135,7 @@
 
   <!-- ホーム -->
   <section id="vHome" hidden>
+    <p id="rootWarn" class="errtxt" hidden></p>
     <div class="bigbtns">
       <button id="btnGoImport" class="primary big">USB から取り込む</button>
       <button id="btnGoNew" class="big">新しい症例</button>
@@ -292,9 +293,11 @@ function show(id) {
 // 年度(4月始まり)
 function fyOf(iso) { const [y, m] = iso.split('-').map(Number); return `${m >= 4 ? y : y - 1}年度`; }
 // フォルダ名の部品:Windows で使えない文字と区切りの「_」を置き換える
+// Edge・Chrome は、本物のディスクでは「~」「.」空白で始まる・終わる名前や、見えない文字(ゼロ幅の空白など)の入った名前を作れない
+const INVISIBLE_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/g;
 function cleanPart(s) {
-  return String(s).normalize('NFC').replace(/[\\/:*?"<>|]/g, '-').replace(/_/g, '-').replace(/[\u0000-\u001f]/g, '')
-    .replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');
+  return String(s).normalize('NFC').replace(INVISIBLE_RE, '').replace(/[\\/:*?"<>|]/g, '-').replace(/_/g, '-')
+    .replace(/\s+/g, ' ').trim().replace(/^[.~ ]+|[.~ ]+$/g, '');
 }
 const cleanFileName = (s) => String(s).normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-');
 function caseFolderName(iso, farm, horse, proc) { return `${iso.replace(/-/g, '')}_${cleanPart(farm)}_${cleanPart(horse)}_${cleanPart(proc)}`; }
@@ -414,6 +417,10 @@ async function afterPick(h) {
   $('rootChoice').hidden = false; say('');
 }
 async function useRoot(h, parent = '') { await idbSet('root', h); await idbSet('rootParent', parent); await openRoot(h); }
+// 最初の版(v0.1・v0.2)は選んだフォルダをそのまま手術記録フォルダにしていた。年度フォルダを選んでいると「2026年度\2026年度\症例」と重なる
+const ROOT_IS_FY_MSG = (n) => `手術記録フォルダとして「${n}」フォルダが選ばれています(最初のお試しのときに選んだものです)。このままだと、症例は「${n}」の中のもう1つの年度フォルダに入り、階層が1つ深くなります。\n`
+  + `直し方:① このツールを閉じる ② エクスプローラーで、この「${n}」フォルダ(中に「${REC_DIR}」があるもの)の名前を「${ROOT_NAME}」に変える ③ デスクトップになければ、デスクトップに移す ④ ツールを開き直し、「別のフォルダを選ぶ」→「デスクトップ」を選ぶ。\n`
+  + `(デスクトップにすでに「${ROOT_NAME}」フォルダがあるときは、名前を変えずに Claude に相談してください。症例と記録はそのまま使えます)`;
 const MISSING_ROOT_MSG = '前回の手術記録フォルダが見つかりません(フォルダを移したか、名前を変えた可能性があります)。\n下の「別のフォルダを選ぶ」を押して、手術記録フォルダを選び直してください。';
 async function openRoot(h) {
   S.root = h; S.warnings = [];
@@ -435,6 +442,9 @@ async function openRoot(h) {
       'OneDrive で「手術記録」フォルダを右クリック →「このデバイス上に常に保持する」を選んでから、もう一度開いてください。', 'err');
   }
   $('rootName').textContent = rootPath(); $('rootBar').hidden = false;
+  const wrong = FY_RE.test(h.name) || /^\d{8}\D\d{8}$/.test(h.name);
+  $('rootWarn').hidden = !wrong;
+  if (wrong) $('rootWarn').textContent = ROOT_IS_FY_MSG(h.name);
   renderHome(); show('vHome');
   say(S.warnings.join('\n'), S.warnings.length ? 'err' : '');
 }
@@ -764,7 +774,8 @@ async function unskip() {
 
 // ===================== 取り込み:コピー =====================
 async function tryFile(dir, name) {
-  try { return await (await dir.getFileHandle(name)).getFile(); } catch (e) { if (e.name === 'NotFoundError' || e.name === 'TypeMismatchError') return null; throw e; }
+  // TypeError:ブラウザが使わせない名前(「~」で始まるなど)。そういうファイルはこのツールからは見えないので「ない」とみなす
+  try { return await (await dir.getFileHandle(name)).getFile(); } catch (e) { if (e.name === 'NotFoundError' || e.name === 'TypeMismatchError' || e.name === 'TypeError') return null; throw e; }
 }
 function sameBytes(x, y) {
   if (x.byteLength !== y.byteLength) return false;
@@ -1297,11 +1308,9 @@ function verifyLedger(before, after, rows) {
 // ---- 手術記録フォルダの中の台帳を読み書きする ----
 async function writeBytes(dir, name, bytes) { const fh = await dir.getFileHandle(name, { create: true }); const w = await fh.createWritable(); await w.write(bytes); await w.close(); }
 async function readLedgerBytes() { const f = await tryFile(S.root, LEDGER_NAME); return f ? new Uint8Array(await f.arrayBuffer()) : null; }
-// Excel で台帳を開いていると、同じフォルダに「~$手術記録台帳.xlsx」という印のファイルができる
-async function ledgerLocked() {
-  for (const n of [`~$${LEDGER_NAME}`, `~$${LEDGER_NAME.slice(2)}`]) if (await tryFile(S.root, n)) return true;
-  return false;
-}
+// Excel で台帳を開いていると「~$手術記録台帳.xlsx」という印ができるが、Edge・Chrome は「~」で始まる名前を扱わない
+// (探すとエラーになり、一覧にも出ない)。そこで印は見ず、台帳を書き換えられなかったら「Excel で開いている」とみなす。
+// 書き換えに失敗しても、ブラウザは元のファイルを残す(書いた中身は一時ファイルに入り、最後に入れ替える)
 const inLedger = (L, d) => !!L && ((d.folder && L.folders.has(normFolder(d.folder))) || (d.date && d.horse && L.triples.has(tripleOf(d.date, d.horse, d.farm))));
 function ledgerRowOf(c) {
   const info = S.rec.cases[c.key] || {}; const det = info.detail || {};
@@ -1317,7 +1326,6 @@ async function backupName(dir) {
 // rows を台帳に足す。すでに台帳にある症例は足さない。戻り値 { added }
 async function writeLedger(rows) {
   if (!rows.length) return { added: 0 };
-  if (await ledgerLocked()) throw new LedgerError('locked', 'Excel で開かれています');
   const old = await readLedgerBytes();
   const base = await parseLedger(old || await createLedgerBytes());
   const todo = rows.filter((d) => !inLedger(base, d));
@@ -1327,7 +1335,7 @@ async function writeLedger(rows) {
   if (check) throw new LedgerError('verify', `書く前の確認で食い違いが出ました(${check})`);
   let bd = null;
   if (old) { bd = await S.recDir.getDirectoryHandle(LEDGER_BACKUP_DIR, { create: true }); await writeBytes(bd, await backupName(bd), old); }
-  await writeBytes(S.root, LEDGER_NAME, bytes);
+  try { await writeBytes(S.root, LEDGER_NAME, bytes); } catch (e) { await ledgerWriteFailed(old, e); }
   // 書いたファイルを読み直して、もう一度突き合わせる。合わなければ書く前に戻す
   let problem = '';
   try { problem = verifyLedger(base, await parseLedger(await readLedgerBytes()), todo); } catch (e) { problem = e.message; }
@@ -1338,6 +1346,13 @@ async function writeLedger(rows) {
   }
   if (bd) { try { await pruneBackups(bd); } catch (_) { /* 控えの整理に失敗しても、書き込みは終わっている */ } }
   return { added: todo.length, created: !old };
+}
+// 台帳を書き換えられなかった(Excel で開いている など)。書く前のままか確かめ、違えば戻してから知らせる
+async function ledgerWriteFailed(old, e) {
+  let now = null; try { now = await readLedgerBytes(); } catch (_) { /* 読めなければ下で戻す */ }
+  if (old && !(now && sameBytes(now.buffer, old.buffer))) { try { await writeBytes(S.root, LEDGER_NAME, old); } catch (_) { /* 控えは _ツールの記録 にある */ } }
+  if (!old && now && now.byteLength === 0) { try { await S.root.removeEntry(LEDGER_NAME); } catch (_) { /* 空のファイルが残っても、次に書くときに作り直す */ } }
+  throw new LedgerError('locked', `${e.name}: ${e.message}`);
 }
 // 控えは名前に日時が入っている。新しい30個と、各月の最初の1つを残す(このツールが作った控えだけを対象にする)
 async function pruneBackups(dir) {
@@ -1363,7 +1378,7 @@ async function refreshLedger() {
 }
 function ledgerErrText(e) {
   switch (e && e.kind) {
-    case 'locked': return '台帳(手術記録台帳.xlsx)が Excel で開かれているので、台帳にはまだ書いていません。Excel で台帳を閉じてから、ホームの「台帳をそろえる」を押してください。\n(Excel を閉じてもこの表示が続くときは、Excel で台帳を一度開いて、閉じ直してください)';
+    case 'locked': return `台帳(${inRoot(LEDGER_NAME)})を書き換えられなかったので、台帳にはまだ書いていません(Excel で台帳を開いているときに起きます)。Excel で台帳を閉じてから、ホームの「台帳をそろえる」を押してください。\n(Excel を閉じても続くときは、この文を Claude に伝えてください:${e.message})`;
     case 'broken': return `台帳(${inRoot(LEDGER_NAME)})を読めないので、台帳には書いていません(${e.message})。Excel で開けるか確かめてください。開けないときは「${inRoot(REC_DIR, LEDGER_BACKUP_DIR)}」フォルダのいちばん新しいものを、「${rootPath()}」フォルダに「${LEDGER_NAME}」という名前で置き直してください。`;
     case 'header': return '台帳の見出し(上から10行の中の「年月日」と「名号」)が見つからないので、台帳には書いていません。見出しを元に戻してから「台帳をそろえる」を押してください。';
     case 'format': return `この台帳には書き込めません(${e.message})。この文を Claude に伝えてください。`;
