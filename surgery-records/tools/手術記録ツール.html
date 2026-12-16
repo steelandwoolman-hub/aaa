@@ -12,6 +12,7 @@
   body { font-family: "Yu Gothic UI", "Yu Gothic", "Hiragino Sans", "Meiryo", sans-serif; color: var(--fg); margin: 0; line-height: 1.7; }
   main { max-width: 980px; margin: 0 auto; padding: 20px 20px 80px; }
   h1 { font-size: 1.5rem; margin: 0; }
+  h1 .ver { font-size: .9rem; font-weight: normal; color: var(--sub); }
   h2 { font-size: 1.2rem; margin: 24px 0 8px; }
   .sub { color: var(--sub); margin: 2px 0 8px; font-size: .92rem; }
   #rootBar { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; font-size: .95rem; }
@@ -98,7 +99,7 @@
 <body>
 <main>
   <header>
-    <h1>手術記録ツール</h1>
+    <h1>手術記録ツール <span class="ver" id="toolVer"></span></h1>
     <p class="sub">ネットにつながっていなくても使えます。データはこのPCの「手術記録」フォルダにだけ保存されます(OneDrive への同期は、ネットにつながったときに自動で行われます)。</p>
     <div id="rootBar" hidden>手術記録フォルダ:<strong id="rootName"></strong> <button id="btnChangeRoot" class="link">変更</button></div>
   </header>
@@ -249,7 +250,7 @@
 <script>
 'use strict';
 // ===================== 設定 =====================
-const TOOL_VERSION = '0.4';
+const TOOL_VERSION = 'v0.4.3(2026-12-16)';   // 画面の上とエラーの文に出す。直したら必ず上げる
 const ROOT_NAME = '手術記録';
 const REC_DIR = '_ツールの記録';              // 手術記録フォルダの中に作る記録用フォルダ
 const PLACE_NAMES = { Desktop: 'デスクトップ', Documents: 'ドキュメント', Pictures: 'ピクチャ' };   // エクスプローラーでの呼び名
@@ -382,6 +383,7 @@ const S = { root: null, rootParent: '', recDir: null, rec: null, cases: [], pick
 
 // ===================== 起動・フォルダの選択 =====================
 async function start() {
+  $('toolVer').textContent = TOOL_VERSION;
   if (typeof window.showDirectoryPicker !== 'function') {
     show('vSetup'); $('btnPickRoot').disabled = true;
     return say('このブラウザでは使えません。Microsoft Edge か Google Chrome で開いてください。', 'err');
@@ -1383,7 +1385,7 @@ function ledgerErrText(e) {
     case 'header': return '台帳の見出し(上から10行の中の「年月日」と「名号」)が見つからないので、台帳には書いていません。見出しを元に戻してから「台帳をそろえる」を押してください。';
     case 'format': return `この台帳には書き込めません(${e.message})。この文を Claude に伝えてください。`;
     case 'verify': return `${e.message}。台帳は書く前のままです。この文を Claude に伝えてください。`;
-    default: return '台帳に書けませんでした:' + errText(e);
+    default: return `台帳に書けませんでした:${errText(e)}(版 ${TOOL_VERSION}。この文を Claude に伝えてください)`;
   }
 }
 const pendingCases = () => (S.ledger.error && S.ledger.exists ? [] : S.cases.filter((c) => c.date && !inLedger(S.ledger.L, ledgerRowOf(c))));
@@ -1996,7 +1998,7 @@ function openMigrate() {
 // ===================== 画面の動き =====================
 function guard(fn) {
   return async (...a) => {
-    try { await fn(...a); } catch (e) { say('エラーが出ました:' + errText(e) + '(この文をそのまま Claude に伝えてください)', 'err'); }
+    try { await fn(...a); } catch (e) { say(`エラーが出ました:${errText(e)}(版 ${TOOL_VERSION}。この文をそのまま Claude に伝えてください)`, 'err'); }
   };
 }
 $('btnPickRoot').addEventListener('click', guard(pickRoot));

@@ -184,6 +184,16 @@ const SORA = '2026年度/20261205_C牧場_ソラ_骨折';
   }, R11);
   const warn11 = await page.evaluate(() => { const w = document.getElementById('rootWarn'); return !w || w.hidden ? '' : w.textContent; });
   check('11-1 年度フォルダが手術記録フォルダになっていると知らせ、直し方を書く', warn11.includes('「2026年度」フォルダが選ばれています') && warn11.includes('名前を「手術記録」に変える'), warn11);
+  const ver = await page.textContent('h1');
+  check('11-0 画面の上に版が出る(どのファイルを開いているか、画面の写真で分かる)', /v\d+\.\d+\.\d+/.test(ver), ver);
+  // 先生と同じように、くわしい内容(体重など)を入れて症例を作る → 台帳を作って1行書く
+  await page.click('#btnGoNew');
+  await page.fill('#nDate', '2026-12-16'); await page.fill('#nFarm', 'G牧場'); await page.fill('#nHorse', 'テスト3-2024'); await page.fill('#nProc', 'MT3 fracture Screw fixation');
+  await page.fill('#nWeight', '480'); await page.fill('#nDisease', '第三中足骨骨折'); await page.fill('#nSurgeon', '鈴木');
+  await H.clickAndWait(page, '#btnCreate');
+  const m11 = await H.msg(page);
+  check('11-4 くわしい内容を入れた症例を作ると、台帳も作って書く(「Name is not allowed」で止まらない)', m11.includes('症例フォルダを作りました') && !m11.includes('Name is not allowed') && !m11.includes('書けませんでした') && m11.includes('台帳'), m11);
+  await page.evaluate(async (R) => TEST_HOOKS.useRoot(await window.__dir(R, false)), R11);
   await page.click('#btnGoLedger');
   await H.clickAndWait(page, '#btnLedgerWrite');
   const t11 = await page.evaluate((R) => window.__tree(R), R11);
