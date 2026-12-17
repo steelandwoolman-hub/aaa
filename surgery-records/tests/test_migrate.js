@@ -364,6 +364,7 @@ function fingerprint(dir) {
   await page.evaluate(async () => {
     await window.__dir('Old/20250401-20260331/20250405_空_検査');
     await window.__write('Old/20250401-20260331/20250406_ハル_去勢/IM-0009-0001.jpg', 'x'.repeat(321));
+    await window.__write('Old/20250401-20260331/20250406_ハル_去勢/unnamed_2/IM-0009-0002.jpg', 'y'.repeat(123));   // X線の書き出しは1枚ごとにフォルダが分かれることがある
   });
   await page.evaluate(() => { document.getElementById('msg').textContent = ''; });
   await page.evaluate(async () => TEST_HOOKS.migrate.loadHandle(await window.__dir('Old/20250401-20260331', false)));
@@ -374,7 +375,7 @@ function fingerprint(dir) {
   await page.check(`${await tr('20250405_空_検査')} .mSkip`);
   await copy();
   const tree9 = await page.evaluate((p) => window.__tree(p), `${R}/2025年度`);
-  check('M9-3 2025年度に入る(覚えた X線)', tree9['20250406_牧場不明_ハル_去勢/X線/IM-0009-0001.jpg'] === 321 && Object.keys(tree9).length === 1, tree9);
+  check('M9-3 2025年度に入る(覚えた X線。unnamed_2 のフォルダは作らず、X線 に平らに入る)', tree9['20250406_牧場不明_ハル_去勢/X線/IM-0009-0001.jpg'] === 321 && tree9['20250406_牧場不明_ハル_去勢/X線/IM-0009-0002.jpg'] === 123 && Object.keys(tree9).length === 2, tree9);
   const d9 = dump(await getLedger('fy2025'));
   check('M9-4 台帳に1行足す', d9.max_row === 19 && val(d9, 19, '名号') === 'ハル', d9.max_row);
 

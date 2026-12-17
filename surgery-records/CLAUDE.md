@@ -21,7 +21,7 @@ node tests/test_diagnose.js "/path/to/scratch/20260415ー20270331" /path/to/scra
 # 手術記録ツール:通しの流れ(60項目。置き場所の選び方・ホームの保存場所の図も。画面写真を作業用フォルダに出す)
 node tests/test_tool.js /path/to/scratch/tooltest
 
-# 手術記録ツール:困った場面(32項目。同じ日に複数頭・同名同サイズ・USB が抜けた・記録ファイルの破損・本物のディスクの名前の決まり・年度フォルダが手術記録フォルダになっている など)
+# 手術記録ツール:困った場面(37項目。同じ日に複数頭・同名同サイズ・USB が抜けた・記録ファイルの破損・本物のディスクの名前の決まり・年度フォルダが手術記録フォルダになっている・X線が1枚ごとに unnamed_1 … に分かれる など)
 node tests/test_tool_edge.js
 
 # 台帳(59項目。openpyxl で中身を確かめ、LibreOffice で開けるかも見る。Excel の手編集は openpyxl で再現)

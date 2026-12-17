@@ -250,7 +250,7 @@
 <script>
 'use strict';
 // ===================== 設定 =====================
-const TOOL_VERSION = 'v0.4.3(2026-12-16)';   // 画面の上とエラーの文に出す。直したら必ず上げる
+const TOOL_VERSION = 'v0.4.4(2026-12-17)';   // 画面の上とエラーの文に出す。直したら必ず上げる
 const ROOT_NAME = '手術記録';
 const REC_DIR = '_ツールの記録';              // 手術記録フォルダの中に作る記録用フォルダ
 const PLACE_NAMES = { Desktop: 'デスクトップ', Documents: 'ドキュメント', Pictures: 'ピクチャ' };   // エクスプローラーでの呼び名
@@ -265,6 +265,9 @@ const IMG_EXT = new Set(['jpg', 'jpeg', 'png', 'bmp', 'gif', 'tif', 'tiff', 'hei
 const VID_EXT = new Set(['mp4', 'mov', 'avi', 'wmv', 'm4v', 'mts', 'm2ts', 'mkv', 'mpg', 'mpeg', '3gp']);
 const MAX_CONSECUTIVE_ERRORS = 3;
 const MAX_NAME_CHARS = 100;
+// X線などの書き出しが自動でつけるフォルダ名(1枚ごとに unnamed_1・unnamed_2 … と分かれる など)。
+// このフォルダは作らず、中のファイルを1つのフォルダにまとめる。取り込みの画面でも、まとまりを分けない
+const AUTO_DIR_RE = /^(?:unnamed|untitled|series|ser|se)(?:[ _-]?\d+)?$/i;   // 数字だけの名前(001 など)は検査ごとの分け方のこともあるので、まとめない
 const GAP_MINUTES = 60;                       // 同じフォルダの中でも、撮影時刻がこれ以上あいたら別のまとまりとして見せる
 const SKIP_MARK = '取り込まない';              // 「取り込まない」にしたファイルの印(取り込み済み.json に残す)
 const FULL_COMPARE_BYTES = 64 * 1024 * 1024;  // 同じ名前・同じ大きさのとき、これ以下なら中身を全部比べる(超えるものは8か所を比べる)
@@ -668,11 +671,11 @@ function commonDepth(files) {
   while (k < n && parts.every((x) => x[k] === parts[0][k])) k++;
   return k;
 }
-// 1日分を「まとまり」に分ける:共通部分のすぐ下のフォルダごと。フォルダに分かれていないファイルは撮影時刻のあきで分ける
+// 1日分を「まとまり」に分ける:共通部分のすぐ下のフォルダごと。フォルダに分かれていないファイル(と、unnamed_1 のような自動の名前のフォルダの中のファイル)は撮影時刻のあきで分ける
 function buildUnits(files) {
   const k = commonDepth(files);
   const byBranch = new Map();
-  for (const f of files) { const segs = f.rel.split('/'); const b = segs.length - 1 > k ? segs[k] : ''; if (!byBranch.has(b)) byBranch.set(b, []); byBranch.get(b).push(f); }
+  for (const f of files) { const segs = f.rel.split('/'); const b = segs.length - 1 > k && !AUTO_DIR_RE.test(segs[k]) ? segs[k] : ''; if (!byBranch.has(b)) byBranch.set(b, []); byBranch.get(b).push(f); }
   const units = [];
   for (const [b, fs] of byBranch) {
     if (b) { units.push({ label: b, files: fs, caseKey: '' }); continue; }
@@ -818,7 +821,8 @@ function errText(e, reading, readMsg) {
   if (e.name === 'NotFoundError') return '症例フォルダが見つかりません(名前を変えたか、移した可能性があります)';
   return e.message || e.name;
 }
-// files を dest へコピーする。全員に共通の上の階層は外し、分かれている階層だけ残す(1か所にまとまっていれば平らに入る)
+// files を dest へコピーする。全員に共通の上の階層は外し、分かれている階層だけ残す(1か所にまとまっていれば平らに入る)。
+// unnamed_1 のような自動の名前のフォルダは作らない(X線が1枚ごとに分かれていても、1つのフォルダにまとまる。同じ名前で中身が違えば別の名前で残す)
 // places:置いた場所(読み直しての突き合わせに使う)。readMsg:読み元が読めなかったときの知らせ
 async function copyFiles(files, dest, tick, readMsg) {
   const r = { copied: 0, same: 0, renamed: 0, bytes: 0, ok: [], places: [], errors: [], aborted: false };
@@ -832,7 +836,7 @@ async function copyFiles(files, dest, tick, readMsg) {
   for (const e of files) {
     let dir = null; let created = null; let reading = false;
     try {
-      dir = await subDir(e.rel.split('/').slice(k, -1));
+      dir = await subDir(e.rel.split('/').slice(k, -1).filter((x) => !AUTO_DIR_RE.test(x)));
       const place = await placeFor(dir, cleanFileName(e.name), e.file);
       if (place.same) { r.same++; r.ok.push(e); r.places.push({ e, dir, name: place.name }); }
       else {

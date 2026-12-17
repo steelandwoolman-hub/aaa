@@ -201,6 +201,43 @@ const SORA = '2026年度/20261205_C牧場_ソラ_骨折';
   await page.evaluate(async () => { const r = await window.__dir('OneDrive/手術記録', false); await TEST_HOOKS.useRoot(r); });
   check('11-3 正しい手術記録フォルダでは知らせない', await page.evaluate(() => { const w = document.getElementById('rootWarn'); return !!w && w.hidden; }));
 
+  // ---- 12. X線の書き出しが1枚ごとにフォルダに分かれる(先生の USB の形、2026-12-17):馬/牧場__1/unnamed_1/IM-0001-0001.jpg ----
+  // 1つのまとまりとして見せ、症例の X線 フォルダに平らに入れる(unnamed_1 などのフォルダを作らない)
+  const KAI = '2026年度/20261206_H牧場_カイ_骨折'; const RIO = '2026年度/20261206_J牧場_リオ_骨折';
+  await page.evaluate(async ({ R, KAI, RIO }) => {
+    await window.__dir(`${R}/${KAI}`); await window.__dir(`${R}/${RIO}`);
+    for (let i = 1; i <= 6; i++) await window.__write(`XR12/20261206/カイ2025/H牧場__1/unnamed_${i}/IM-000${i}-0001.jpg`, [i, i, i]);
+    await TEST_HOOKS.useRoot(await window.__dir(R, false));
+  }, { R, KAI, RIO });
+  await page.click('#btnGoImport');
+  await load('XR12');
+  g = await groups();
+  check('12-1 1枚ずつ unnamed_1 … に分かれた X線は、1つのまとまりとして出る(まとまりごとに症例を選ばなくてよい)', g.length === 1 && g[0].n === 6 && g[0].units.length === 1, g);
+  await page.selectOption('.gCase[data-i="0"]', KAI); await page.check('.gDev[data-i="0"][value="X線"]'); await H.copyAndWait(page);
+  let t12 = await page.evaluate(async ({ R, KAI }) => window.__tree(`${R}/${KAI}`), { R, KAI });
+  const want12 = [1, 2, 3, 4, 5, 6].map((i) => `X線/IM-000${i}-0001.jpg`);
+  check('12-2 症例の X線 フォルダに6枚が平らに入る(unnamed_1 などのフォルダを作らない)', JSON.stringify(Object.keys(t12).sort()) === JSON.stringify(want12), Object.keys(t12));
+  // 同じ日に2頭分。馬のフォルダで分け、同じ名前で中身が違うものは別の名前で残す
+  await page.evaluate(async () => {
+    await window.__write('XR13/20261206/カイ2025/H牧場__2/unnamed_1/IM-0001-0001.jpg', [9, 9, 9, 9]);
+    await window.__write('XR13/20261206/リオ2025/J牧場__1/unnamed_1/IM-0001-0001.jpg', [8, 8]);
+    await window.__write('XR13/20261206/リオ2025/J牧場__1/unnamed_2/IM-0002-0001.jpg', [8, 8, 8]);
+  });
+  await load('XR13');
+  g = await groups();
+  check('12-3 同じ日の2頭分は、馬のフォルダで2つに分かれる', g.length === 1 && g[0].units.map((u) => `${u.label}:${u.n}`).join() === 'カイ2025:1,リオ2025:2', g);
+  if (g[0] && g[0].units.length === 2) {
+    await page.selectOption('.uCase[data-i="0"][data-u="0"]', KAI);
+    await page.selectOption('.uCase[data-i="0"][data-u="1"]', RIO);
+    await page.check('.gDev[data-i="0"][value="X線"]');
+    await H.copyAndWait(page);
+  }
+  t12 = await page.evaluate(async ({ R, KAI }) => window.__tree(`${R}/${KAI}`), { R, KAI });
+  const rio12 = await page.evaluate(async ({ R, RIO }) => window.__tree(`${R}/${RIO}`), { R, RIO });
+  const kaiNew = await page.evaluate(async ({ R, KAI }) => window.__bytes(`${R}/${KAI}/X線/IM-0001-0001 (2).jpg`).catch(() => null), { R, KAI });
+  check('12-4 リオの分はリオの X線 に平らに入る', JSON.stringify(Object.keys(rio12).sort()) === JSON.stringify(['X線/IM-0001-0001.jpg', 'X線/IM-0002-0001.jpg']), Object.keys(rio12));
+  check('12-5 同じ名前で中身が違うものは、上書きせず別の名前で残す(前の6枚もそのまま)', Object.keys(t12).length === 7 && JSON.stringify(kaiNew) === '[9,9,9,9]' && t12['X線/IM-0001-0001.jpg'] === 3, { keys: Object.keys(t12), kaiNew });
+
   check('画面にエラーが出ていない', errors.length === 0, errors);
   await browser.close(); server.close();
   process.exit(finish());
