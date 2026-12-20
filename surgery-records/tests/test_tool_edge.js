@@ -238,6 +238,23 @@ const SORA = '2026年度/20261205_C牧場_ソラ_骨折';
   check('12-4 リオの分はリオの X線 に平らに入る', JSON.stringify(Object.keys(rio12).sort()) === JSON.stringify(['X線/IM-0001-0001.jpg', 'X線/IM-0002-0001.jpg']), Object.keys(rio12));
   check('12-5 同じ名前で中身が違うものは、上書きせず別の名前で残す(前の6枚もそのまま)', Object.keys(t12).length === 7 && JSON.stringify(kaiNew) === '[9,9,9,9]' && t12['X線/IM-0001-0001.jpg'] === 3, { keys: Object.keys(t12), kaiNew });
 
+  // ---- 13. 2台の PC(2026-12-20):デスクトップの PC で手術記録フォルダの中を1段なくした。ノートの PC のツールは前の
+  // 「手術記録\2026年度」を覚えていて、そこは今は症例の入った年度フォルダ。開いても何も作らず・書かず、選び直しを案内する
+  await page.evaluate(async () => {
+    await window.__dir('Note13/手術記録/_ツールの記録');
+    await window.__dir('Note13/手術記録/2026年度/20261210_K牧場_ミナ_関節鏡');
+    const r = await window.__dir('Note13/手術記録/2026年度', false); await TEST_HOOKS.remember(r);
+    document.getElementById('msg').textContent = '';
+    await TEST_HOOKS.useRoot(r);
+  });
+  const m13 = await H.msg(page);
+  const t13 = await page.evaluate(() => window.__tree('Note13/手術記録/2026年度').then((t) => t, () => ({})));
+  const d13 = await page.evaluate(async () => { const o = []; for await (const [n] of (await window.__dir('Note13/手術記録/2026年度', false)).entries()) o.push(n); return o; });
+  check('13-1 覚えていたフォルダが症例の入った年度フォルダなら、開かずに「1つ上の手術記録を選び直す」よう知らせる', m13.includes('年度フォルダ') && m13.includes('別のフォルダを選ぶ') && await H.visible(page, 'vResume') && !(await H.visible(page, 'vHome')), m13);
+  check('13-2 そのフォルダには何も作らない(_ツールの記録 も作らない)', JSON.stringify(d13) === JSON.stringify(['20261210_K牧場_ミナ_関節鏡']), { d13, t13 });
+  await page.evaluate(async () => TEST_HOOKS.useRoot(await window.__dir('Note13/手術記録', false)));
+  check('13-3 正しい手術記録フォルダを選び直せば、症例が見える', await H.visible(page, 'vHome') && (await page.textContent('#vHome')).includes('ミナ'), await H.msg(page));
+
   check('画面にエラーが出ていない', errors.length === 0, errors);
   await browser.close(); server.close();
   process.exit(finish());

@@ -250,7 +250,7 @@
 <script>
 'use strict';
 // ===================== 設定 =====================
-const TOOL_VERSION = 'v0.4.4(2026-12-17)';   // 画面の上とエラーの文に出す。直したら必ず上げる
+const TOOL_VERSION = 'v0.4.5(2026-12-20)';   // 画面の上とエラーの文に出す。直したら必ず上げる
 const ROOT_NAME = '手術記録';
 const REC_DIR = '_ツールの記録';              // 手術記録フォルダの中に作る記録用フォルダ
 const PLACE_NAMES = { Desktop: 'デスクトップ', Documents: 'ドキュメント', Pictures: 'ピクチャ' };   // エクスプローラーでの呼び名
@@ -426,10 +426,23 @@ async function useRoot(h, parent = '') { await idbSet('root', h); await idbSet('
 const ROOT_IS_FY_MSG = (n) => `手術記録フォルダとして「${n}」フォルダが選ばれています(最初のお試しのときに選んだものです)。このままだと、症例は「${n}」の中のもう1つの年度フォルダに入り、階層が1つ深くなります。\n`
   + `直し方:① このツールを閉じる ② エクスプローラーで、この「${n}」フォルダ(中に「${REC_DIR}」があるもの)の名前を「${ROOT_NAME}」に変える ③ デスクトップになければ、デスクトップに移す ④ ツールを開き直し、「別のフォルダを選ぶ」→「デスクトップ」を選ぶ。\n`
   + `(デスクトップにすでに「${ROOT_NAME}」フォルダがあるときは、名前を変えずに Claude に相談してください。症例と記録はそのまま使えます)`;
+const YEAR_ROOT_MSG = (n) => `前回のフォルダ「${n}」は、症例の入った年度フォルダです。手術記録フォルダは、その1つ上の「${ROOT_NAME}」です(フォルダを移したあとや、別の PC で選んだときに起きます)。\n`
+  + `下の「別のフォルダを選ぶ」を押して、「${ROOT_NAME}」フォルダ(または、それが入っているフォルダ)を選び直してください。このフォルダには何も書いていません。`;
+// 中に症例フォルダ(20261210_牧場_名号_手術 の形)があるか
+async function hasCaseDir(d) {
+  try { for await (const [n, x] of d.entries()) if (x.kind === 'directory' && CASE_RE.test(n.normalize('NFC'))) return true; } catch (_) { /* 読めなければ「ない」とする */ }
+  return false;
+}
 const MISSING_ROOT_MSG = '前回の手術記録フォルダが見つかりません(フォルダを移したか、名前を変えた可能性があります)。\n下の「別のフォルダを選ぶ」を押して、手術記録フォルダを選び直してください。';
 async function openRoot(h) {
   S.root = h; S.warnings = [];
   try { S.rootParent = (await idbGet('rootParent')) || ''; } catch (_) { S.rootParent = ''; }
+  // 覚えていたフォルダが、症例の入った年度フォルダになっている(手術記録フォルダの中を移した後など)。何も作らず・書かずに止める
+  if (FY_RE.test(h.name) && await hasCaseDir(h)) {
+    $('resumeName').textContent = rootPath(); S.root = null;
+    show('vResume');
+    return say(YEAR_ROOT_MSG(h.name), 'err');
+  }
   try {
     S.recDir = await h.getDirectoryHandle(REC_DIR, { create: true });
     S.rec = {
